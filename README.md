@@ -127,6 +127,8 @@ certificates and is the only service exposed to the internet.
    JWT_SIGNING_KEY=<output of: openssl rand -base64 48>
    SITE_DOMAIN=ledger-test.example.com
    COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
+   # Only these IPs/CIDRs (space-separated) can use the site; others get 403. "0.0.0.0/0 ::/0" allows everyone.
+   ALLOWED_IPS="203.0.113.10 198.51.100.25"
    # Optional: run the image built by GitHub Actions instead of building on the server
    # (needs `docker login ghcr.io` with a read:packages token). Then use `docker compose pull && docker compose up -d`.
    MULTILEDGER_IMAGE=ghcr.io/<owner>/multiledger:latest
@@ -135,6 +137,10 @@ certificates and is the only service exposed to the internet.
 4. Check `https://ledger-test.example.com/health`. Use `docker compose logs -f caddy` if the certificate isn't issued.
 5. Schedule backups: `crontab -e` →
    `15 3 * * * bash /opt/multiledger/scripts/backup.sh >> /var/log/multiledger-backup.log 2>&1`
+
+To allow another tester, add their IP to `ALLOWED_IPS` in `.env` and run `docker compose up -d caddy`.
+A tester can find their IP by searching "what is my IP". Home IPs can change, and when a tester's does,
+they'll get the 403 page until you update the list.
 
 To update, copy or pull the new code and run `docker compose up -d --build` again.
 

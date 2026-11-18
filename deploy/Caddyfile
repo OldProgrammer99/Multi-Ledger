@@ -8,11 +8,13 @@
 #   }
 
 {$SITE_DOMAIN} {
-	# Optional: allow only your testers' IP addresses. Uncomment and list their IPs/CIDRs.
-	# (Don't use Caddy basic_auth here: it uses the Authorization header, which the app needs
+	# Only the IPs/CIDRs in ALLOWED_IPS (space-separated, from .env) can use the site; everyone
+	# else gets a 403. Certificate issuance/renewal is unaffected (ACME challenges are handled
+	# before these routes). To allow everyone, set ALLOWED_IPS="0.0.0.0/0 ::/0".
+	# (Don't use Caddy basic_auth instead: it uses the Authorization header, which the app needs
 	# for its JWT bearer tokens.)
-	# @notTesters not remote_ip 203.0.113.10 198.51.100.0/24
-	# respond @notTesters "Forbidden" 403
+	@notAllowed not remote_ip {$ALLOWED_IPS}
+	respond @notAllowed "Access to this test site is restricted. If you are a tester, send your current IP address to the site owner." 403
 
 	encode zstd gzip
 

@@ -26,6 +26,8 @@ services:
       - "443:443/udp"
     environment:
       SITE_DOMAIN: "${SITE_DOMAIN:?Set SITE_DOMAIN in .env (e.g. ledger-test.example.com)}"
+      # Space-separated IPs/CIDRs allowed to use the site, e.g. "203.0.113.10 198.51.100.0/24".
+      ALLOWED_IPS: "${ALLOWED_IPS:?Set ALLOWED_IPS in .env (use 0.0.0.0/0 ::/0 to allow everyone)}"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data      # certificates and keys: keep this volume
