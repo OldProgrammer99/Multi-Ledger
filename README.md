@@ -125,6 +125,8 @@ certificates and is the only service exposed to the internet.
 2. Copy the repo to the server (e.g. `/opt/multiledger`) and create `.env`:
    ```
    JWT_SIGNING_KEY=<output of: openssl rand -base64 48>
+   # Needed to create organizations (Register page). Leave empty to block creating organizations entirely.
+   REGISTRATION_CODE=<output of: openssl rand -hex 16>
    SITE_DOMAIN=ledger-test.example.com
    COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
    # Only these IPs/CIDRs (space-separated) can use the site; others get 403. "0.0.0.0/0 ::/0" allows everyone.
@@ -166,6 +168,8 @@ docker compose start multiledger && rm /tmp/restore.db
 | `Jwt__ExpiryMinutes` | 480 | |
 | `Database__Provider` | `Sqlite` | `Sqlite` or `SqlServer` |
 | `ConnectionStrings__Default` | `Data Source=App_Data/multiledger.db` | |
+| `Registration__Code` | *(empty)* | Secret needed to create an organization. If empty, nobody can create one. |
+| `Registration__Open` | `false` | `true` lets anyone create an organization without a code. On in Development only. |
 | `RateLimiting__AuthPermitPerMinute` | 20 | Per-IP limit on login/register |
 | `Security__UseHttpsRedirection` | `true` | |
 

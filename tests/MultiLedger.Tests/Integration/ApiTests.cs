@@ -19,6 +19,7 @@ namespace MultiLedger.Tests.Integration;
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     public const string SigningKey = "integration-test-signing-key-0123456789abcdef";
+    public const string RegistrationCode = "integration-test-registration-code";
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"multiledger-test-{Guid.NewGuid():N}.db");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -31,6 +32,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Jwt:SigningKey"] = SigningKey,
             ["RateLimiting:AuthPermitPerMinute"] = "1000",
             ["Security:UseHttpsRedirection"] = "false",
+            ["Registration:Code"] = RegistrationCode,
         }));
     }
 
@@ -53,7 +55,7 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         slug ??= "org-" + Guid.NewGuid().ToString("N")[..10];
         var client = factory.CreateClient();
         var res = await client.PostAsJsonAsync("/api/auth/register",
-            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password), Json);
+            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password, ApiFactory.RegistrationCode), Json);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var auth = (await res.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
@@ -91,6 +93,45 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         var (client, _) = await RegisterAsync();
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/does-not-exist")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("wrong-code")]
+    [InlineData("integration-test-registration-cod")]
+    public async Task Register_without_the_correct_code_is_forbidden_and_creates_nothing(string? code)
+    {
+        var slug = "org-" + Guid.NewGuid().ToString("N")[..10];
+        var res = await Post(Anonymous(), "/api/auth/register",
+            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password, code));
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+
+        // Nothing was created: the owner can't sign in, and the organization ID is still free.
+        var login = await Post(Anonymous(), "/api/auth/login", new LoginRequest(slug, $"owner@{slug}.test", Password));
+        Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+        await RegisterAsync(slug);
+    }
+
+    [Fact]
+    public async Task Register_is_closed_to_everyone_when_no_code_is_configured()
+    {
+        using var closed = factory.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["Registration:Code"] = "" })));
+        var slug = "org-" + Guid.NewGuid().ToString("N")[..10];
+        // Even the code that works on the default configuration is rejected once no code is configured.
+        var res = await closed.CreateClient().PostAsJsonAsync("/api/auth/register",
+            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password, ApiFactory.RegistrationCode), Json);
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Register_needs_no_code_when_registration_is_open()
+    {
+        using var open = factory.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["Registration:Open"] = "true" })));
+        var slug = "org-" + Guid.NewGuid().ToString("N")[..10];
+        var res = await open.CreateClient().PostAsJsonAsync("/api/auth/register",
+            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password), Json);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
     }
 
     [Fact]

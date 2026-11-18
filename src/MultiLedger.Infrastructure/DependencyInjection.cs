@@ -40,6 +40,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
         services.Configure<JwtOptions>(config.GetSection(JwtOptions.SectionName));
+        services.Configure<RegistrationOptions>(config.GetSection(RegistrationOptions.SectionName));
         services.AddSingleton<ITokenService, JwtTokenService>();
         services.AddSingleton<IPaymentGateway, SimulatedPaymentGateway>();
 

@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -10,6 +11,36 @@ namespace MultiLedger.Infrastructure.Security;
 
 /// <summary>Credentials were rejected (maps to HTTP 401). Message is intentionally generic.</summary>
 public class AuthenticationFailedException(string message = "Invalid organization, email or password.") : Exception(message);
+
+/// <summary>Creating a new organization is not permitted (maps to HTTP 403).</summary>
+public class RegistrationClosedException(string message = "Creating organizations is restricted. Ask the site owner for a registration code.")
+    : Exception(message);
+
+/// <summary>
+/// Controls who may create organizations (POST /api/auth/register). Closed by default: with no
+/// <see cref="Code"/> configured nobody can register; with a code, only someone who supplies it can.
+/// </summary>
+public sealed class RegistrationOptions
+{
+    public const string SectionName = "Registration";
+
+    /// <summary>Anyone may create an organization. For local development and demos only.</summary>
+    public bool Open { get; set; }
+
+    /// <summary>Secret required to create an organization when not <see cref="Open"/>. Supply via Registration__Code.</summary>
+    public string Code { get; set; } = string.Empty;
+
+    /// <exception cref="RegistrationClosedException">Registration is closed or the code is wrong.</exception>
+    public void EnsureAllowed(string? suppliedCode)
+    {
+        if (Open) return;
+        if (string.IsNullOrEmpty(Code) || string.IsNullOrEmpty(suppliedCode)) throw new RegistrationClosedException();
+        // Compare fixed-length hashes in constant time so neither content nor length leaks through timing.
+        var expected = SHA256.HashData(Encoding.UTF8.GetBytes(Code));
+        var actual = SHA256.HashData(Encoding.UTF8.GetBytes(suppliedCode));
+        if (!CryptographicOperations.FixedTimeEquals(expected, actual)) throw new RegistrationClosedException();
+    }
+}
 
 public static class AppClaims
 {

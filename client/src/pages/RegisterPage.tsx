@@ -8,7 +8,7 @@ const toSlug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-')
 
 export default function RegisterPage() {
   const { register } = useAuth();
-  const [form, setForm] = useState({ organizationName: '', slug: '', adminName: '', adminEmail: '', password: '', confirm: '' });
+  const [form, setForm] = useState({ organizationName: '', slug: '', adminName: '', adminEmail: '', password: '', confirm: '', registrationCode: '' });
   const [slugTouched, setSlugTouched] = useState(false);
   const { busy, error, setError, run } = useAction();
 
@@ -30,6 +30,9 @@ export default function RegisterPage() {
       <form className="auth-card" onSubmit={submit}>
         <h1>Create organization</h1>
         <ErrorBanner message={error} />
+        <Field label="Registration code (from the site owner)">
+          <input type="password" value={form.registrationCode} onChange={(e) => set('registrationCode', e.target.value)} autoComplete="off" />
+        </Field>
         <Field label="Organization name">
           <input value={form.organizationName} onChange={(e) => set('organizationName', e.target.value)} required maxLength={200} />
         </Field>

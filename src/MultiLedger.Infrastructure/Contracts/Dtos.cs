@@ -6,7 +6,7 @@ using MultiLedger.Domain.Tenancy;
 namespace MultiLedger.Infrastructure.Contracts;
 
 // ---------- Auth / tenancy ----------
-public record RegisterTenantRequest(string OrganizationName, string Slug, string AdminEmail, string AdminName, string Password);
+public record RegisterTenantRequest(string OrganizationName, string Slug, string AdminEmail, string AdminName, string Password, string? RegistrationCode = null);
 public record LoginRequest(string TenantSlug, string Email, string Password);
 public record TenantDto(Guid Id, string Name, string Slug);
 public record UserDto(Guid Id, string Email, string DisplayName, UserRole Role, bool IsActive, DateTime? LastLoginUtc);

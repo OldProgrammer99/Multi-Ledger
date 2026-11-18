@@ -1,22 +1,30 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 using MultiLedger.Api.Infrastructure;
 using MultiLedger.Infrastructure.Contracts;
+using MultiLedger.Infrastructure.Security;
 using MultiLedger.Infrastructure.Services;
 
 namespace MultiLedger.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(AuthService auth) : ControllerBase
+public sealed class AuthController(AuthService auth, IOptions<RegistrationOptions> registration) : ControllerBase
 {
-    /// <summary>Sign up a new customer organization and its first administrator.</summary>
+    /// <summary>
+    /// Sign up a new customer organization and its first administrator. Requires the configured
+    /// registration code unless Registration:Open is true (see <see cref="RegistrationOptions"/>).
+    /// </summary>
     [HttpPost("register")]
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
-    public async Task<ActionResult<AuthResponse>> Register(RegisterTenantRequest req, CancellationToken ct) =>
-        Ok(await auth.RegisterTenantAsync(req, ct));
+    public async Task<ActionResult<AuthResponse>> Register(RegisterTenantRequest req, CancellationToken ct)
+    {
+        registration.Value.EnsureAllowed(req.RegistrationCode);
+        return Ok(await auth.RegisterTenantAsync(req, ct));
+    }
 
     [HttpPost("login")]
     [AllowAnonymous]

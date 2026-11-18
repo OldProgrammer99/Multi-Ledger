@@ -8,6 +8,8 @@ export interface RegisterInput {
   adminEmail: string;
   adminName: string;
   password: string;
+  /** Required by the server unless registration is open (local development). */
+  registrationCode?: string;
 }
 
 interface AuthContextValue {

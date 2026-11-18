@@ -77,6 +77,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger, IPr
             DomainException => (400, ex.Message),
             NotFoundException => (404, ex.Message),
             AuthenticationFailedException => (401, ex.Message),
+            RegistrationClosedException => (403, ex.Message),
             TenantAccessViolationException => (403, "Access denied."),
             DbUpdateConcurrencyException => (409, "The record was changed by another user. Reload and try again."),
             DbUpdateException => (409, "The change conflicts with existing data."),
@@ -86,6 +87,8 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger, IPr
         if (ex is TenantAccessViolationException)
             logger.LogWarning(ex, "SECURITY: tenant access violation on {Method} {Path} by user {User}",
                 ctx.Request.Method, ctx.Request.Path, ctx.User.FindFirstValue(AppClaims.UserId));
+        else if (ex is RegistrationClosedException)
+            logger.LogWarning("SECURITY: rejected organization registration from {RemoteIp}", ctx.Connection.RemoteIpAddress);
         else if (status == 500)
             logger.LogError(ex, "Unhandled exception on {Method} {Path}", ctx.Request.Method, ctx.Request.Path);
 

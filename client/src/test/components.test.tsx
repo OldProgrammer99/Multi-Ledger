@@ -50,6 +50,31 @@ describe('routing and authentication', () => {
     expect(sessionStore.get()?.tenant.slug).toBe('acme');
   });
 
+  it('sends the registration code when creating an organization and shows a rejection', async () => {
+    const message = 'Creating organizations is restricted. Ask the site owner for a registration code.';
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ title: message }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderApp('/register');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Registration code (from the site owner)'), 'not-the-code');
+    await user.type(screen.getByLabelText('Organization name'), 'Acme Builders');
+    await user.type(screen.getByLabelText('Your name'), 'Olivia Owner');
+    await user.type(screen.getByLabelText('Email'), 'owner@acme.test');
+    await user.type(screen.getByLabelText('Password (10+ characters, letters and digits)'), 'Secret12345');
+    await user.type(screen.getByLabelText('Confirm password'), 'Secret12345');
+    await user.click(screen.getByRole('button', { name: 'Create organization' }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/auth\/register$/);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({
+      organizationName: 'Acme Builders', slug: 'acme-builders', adminName: 'Olivia Owner',
+      adminEmail: 'owner@acme.test', password: 'Secret12345', registrationCode: 'not-the-code',
+    });
+    expect(sessionStore.get()).toBeNull();
+  });
+
   it('shows the server error when sign-in fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response(JSON.stringify({ title: 'Invalid organization, email or password.' }), { status: 401, headers: { 'Content-Type': 'application/json' } })));

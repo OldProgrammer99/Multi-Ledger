@@ -33,7 +33,7 @@ export default function LoginPage() {
         </Field>
         <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         <p className="muted" style={{ textAlign: 'center', margin: 0 }}>
-          New customer? <Link to="/register">Create an organization</Link>
+          Have a registration code? <Link to="/register">Create an organization</Link>
         </p>
       </form>
     </div>
