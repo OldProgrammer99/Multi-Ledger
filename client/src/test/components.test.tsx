@@ -109,7 +109,7 @@ describe('balance sheet export', () => {
       user: { id: 'u1', email: 'owner@acme.test', displayName: 'Olivia Owner', role: 'Admin', isActive: true, lastLoginUtc: null },
       tenant: { id: 't1', name: 'Acme Builders', slug: 'acme' },
     });
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Blob(['xlsx']), {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('xlsx-bytes', { // plain string body: jsdom's Blob isn't readable by Node 22's Response
       status: 200,
       headers: { 'Content-Disposition': 'attachment; filename=acme-balance-sheet-2024-2025.xlsx' },
     }));
