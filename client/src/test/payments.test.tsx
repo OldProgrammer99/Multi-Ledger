@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import PaymentForm from '../components/PaymentForm';
@@ -15,7 +15,7 @@ const invoices: Partial<InvoiceDto>[] = [
 ];
 const pos: Partial<PurchaseOrderDto>[] = [{ id: 'po1', number: 3, vendorName: 'Lumber Yard', status: 'Issued', balanceDue: 900 }];
 
-function mockApi() {
+function mockApi(paper: 'Blue' | 'Green' = 'Blue') {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const body =
       init?.method === 'POST' ? { id: 'p1', number: 1, amount: JSON.parse(init.body as string).amount, status: 'Succeeded' } :
@@ -23,7 +23,8 @@ function mockApi() {
       url.startsWith('/api/invoices') ? invoices :
       url.startsWith('/api/purchase-orders') ? pos :
       url.startsWith('/api/clients') ? [{ id: 'c1', name: 'Globex' }] :
-      url.startsWith('/api/vendors') ? [{ id: 'v1', name: 'Lumber Yard' }] : [];
+      url.startsWith('/api/vendors') ? [{ id: 'v1', name: 'Lumber Yard' }] :
+      url.startsWith('/api/organization/settings') ? { name: 'Acme Builders', slug: 'acme', checkPaperColor: paper } : [];
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -94,5 +95,58 @@ describe('PaymentForm', () => {
     await waitFor(() => expect(screen.getByRole('option', { name: /PO-3/ })).toBeInTheDocument());
     expect(screen.getByLabelText('Account')).toBeRequired();
     expect(screen.getByRole('option', { name: /6000 · Operating Expenses/ })).toBeInTheDocument();
+  });
+
+  it('shows an outgoing check payment as a check on the organization safety paper', async () => {
+    const fetchMock = mockApi('Green');
+    const onRecorded = vi.fn();
+    render(<PaymentForm direction="Outgoing" onClose={() => {}} onRecorded={onRecorded} />);
+    const user = userEvent.setup();
+
+    const check = await screen.findByRole('group', { name: 'Check' });
+    await waitFor(() => expect(check).toHaveAttribute('data-paper', 'Green'));
+    expect(check).toHaveClass('paper-green');
+    expect(await within(check).findByText('Acme Builders')).toBeInTheDocument();
+
+    // The check fields sit on the check; the stub fields (account, method) stay above it.
+    await waitFor(() => expect(within(check).getByRole('option', { name: 'Lumber Yard' })).toBeInTheDocument());
+    await user.selectOptions(within(check).getByLabelText('Party'), 'v1');
+    await user.type(within(check).getByLabelText('Check number'), '1024');
+    const amount = within(check).getByLabelText('Amount');
+    await user.clear(amount);
+    await user.type(amount, '1234.56');
+    expect(within(check).getByTestId('amount-in-words')).toHaveTextContent('One thousand two hundred thirty-four and 56/100');
+    await user.type(within(check).getByLabelText('Memo'), 'Lumber, May');
+    expect(within(check).queryByLabelText('Account')).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Account'), 'opex');
+    await user.click(screen.getByRole('button', { name: 'Record payment' }));
+
+    await waitFor(() => expect(onRecorded).toHaveBeenCalled());
+    expect(postedBody(fetchMock)).toMatchObject({
+      direction: 'Outgoing', method: 'Check', vendorId: 'v1', reference: '1024', amount: 1234.56, memo: 'Lumber, May', accountId: 'opex',
+    });
+  });
+
+  it('prints the purchase order vendor as the payee and uses the plain form for other methods', async () => {
+    mockApi();
+    render(<PaymentForm direction="Outgoing" purchaseOrder={pos[0] as PurchaseOrderDto} onClose={() => {}} onRecorded={() => {}} />);
+    const user = userEvent.setup();
+
+    const check = await screen.findByRole('group', { name: 'Check' });
+    expect(within(check).getByText('Lumber Yard')).toBeInTheDocument();
+    expect(within(check).queryByLabelText('Party')).not.toBeInTheDocument();
+    expect(check).toHaveClass('paper-blue');
+
+    await user.selectOptions(screen.getByLabelText('Method'), 'BankTransfer');
+    expect(screen.queryByRole('group', { name: 'Check' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Reference (check #, etc.)')).toBeInTheDocument();
+  });
+
+  it('never shows a check for incoming payments', async () => {
+    mockApi();
+    render(<PaymentForm direction="Incoming" onClose={() => {}} onRecorded={() => {}} />);
+    await waitFor(() => expect(screen.getByRole('option', { name: /INV-7/ })).toBeInTheDocument());
+    expect(screen.getByLabelText('Method')).toHaveValue('Check');
+    expect(screen.queryByRole('group', { name: 'Check' })).not.toBeInTheDocument();
   });
 });

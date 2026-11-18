@@ -9,6 +9,8 @@ namespace MultiLedger.Infrastructure.Contracts;
 public record RegisterTenantRequest(string OrganizationName, string Slug, string AdminEmail, string AdminName, string Password, string? RegistrationCode = null);
 public record LoginRequest(string TenantSlug, string Email, string Password);
 public record TenantDto(Guid Id, string Name, string Slug);
+public record OrganizationSettingsDto(string Name, string Slug, CheckPaperColor CheckPaperColor);
+public record UpdateOrganizationSettingsRequest(CheckPaperColor CheckPaperColor);
 public record UserDto(Guid Id, string Email, string DisplayName, UserRole Role, bool IsActive, DateTime? LastLoginUtc);
 public record AuthResponse(string Token, DateTime ExpiresUtc, UserDto User, TenantDto Tenant);
 public record CreateUserRequest(string Email, string DisplayName, string Password, UserRole Role);

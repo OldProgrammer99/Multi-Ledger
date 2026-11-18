@@ -1,0 +1,133 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using MultiLedger.Domain.Common;
+using MultiLedger.Domain.Tenancy;
+using MultiLedger.Infrastructure;
+using MultiLedger.Infrastructure.Contracts;
+using MultiLedger.Infrastructure.Data;
+using MultiLedger.Infrastructure.Services;
+using MultiLedger.Infrastructure.Tenancy;
+using MultiLedger.Tests.TestSupport;
+
+namespace MultiLedger.Tests.Unit;
+
+public sealed class OrganizationSettingsTests : IAsyncLifetime, IDisposable
+{
+    private readonly TestDatabase _db = new();
+    private TenantSession _t = null!;
+
+    public async Task InitializeAsync() => _t = await _db.CreateTenantAsync("acme");
+    public Task DisposeAsync() => Task.CompletedTask;
+    public void Dispose()
+    {
+        _t.Dispose();
+        _db.Dispose();
+    }
+
+    private OrganizationService Service(TenantSession t) => new(t.Db, t.Context);
+
+    [Fact]
+    public async Task New_organizations_default_to_blue_check_paper()
+    {
+        var settings = await Service(_t).GetSettingsAsync();
+        Assert.Equal(new OrganizationSettingsDto("acme Inc", "acme", CheckPaperColor.Blue), settings);
+    }
+
+    [Fact]
+    public async Task Changing_check_paper_affects_only_the_current_organization()
+    {
+        using var other = await _db.CreateTenantAsync("globex");
+
+        var updated = await Service(_t).UpdateSettingsAsync(new UpdateOrganizationSettingsRequest(CheckPaperColor.Green));
+
+        Assert.Equal(CheckPaperColor.Green, updated.CheckPaperColor);
+        using var fresh = _db.Session(_t.TenantId);
+        Assert.Equal(CheckPaperColor.Green, (await Service(fresh).GetSettingsAsync()).CheckPaperColor);
+        Assert.Equal(CheckPaperColor.Blue, (await Service(other).GetSettingsAsync()).CheckPaperColor);
+    }
+
+    [Fact]
+    public async Task Rejects_undefined_check_paper_colors() =>
+        await Assert.ThrowsAsync<DomainException>(() => Service(_t).UpdateSettingsAsync(new UpdateOrganizationSettingsRequest((CheckPaperColor)99)));
+
+    [Fact]
+    public async Task Requires_a_tenant()
+    {
+        var (ctx, db) = _db.Anonymous();
+        await using var _ = db;
+        await Assert.ThrowsAnyAsync<Exception>(() => new OrganizationService(db, ctx).GetSettingsAsync());
+    }
+}
+
+/// <summary>
+/// The live database was created before Tenants.CheckPaperColor existed. Startup must add the column
+/// (keeping existing data) instead of refusing to start because the schema is out of date.
+/// </summary>
+public sealed class SchemaUpgradeTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"multiledger-upgrade-{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var f in new[] { _path, _path + "-wal", _path + "-shm" })
+            try { File.Delete(f); } catch (IOException) { /* best effort */ }
+    }
+
+    private ServiceProvider Services()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:Provider"] = "Sqlite",
+            ["ConnectionStrings:Default"] = $"Data Source={_path};Pooling=False",
+            ["Jwt:SigningKey"] = "schema-upgrade-test-signing-key-0123456789",
+        }).Build();
+        return new ServiceCollection()
+            .AddSingleton<IConfiguration>(config) // registered by the web host in the real app
+            .AddMultiLedgerInfrastructure(config)
+            .BuildServiceProvider();
+    }
+
+    /// <summary>Creates a database as the previous release would have: no CheckPaperColor column, one organization.</summary>
+    private async Task<Guid> CreatePreviousReleaseDatabaseAsync()
+    {
+        await using var sp = Services();
+        await sp.InitializeDatabaseAsync();
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tenant = new Tenant { Name = "Existing Org", Slug = "existing" };
+        db.Tenants.Add(tenant);
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tenants\" DROP COLUMN \"CheckPaperColor\"");
+        return tenant.Id;
+    }
+
+    [Fact]
+    public async Task Startup_adds_the_missing_column_and_keeps_existing_organizations()
+    {
+        var tenantId = await CreatePreviousReleaseDatabaseAsync();
+
+        await using var sp = Services();
+        await sp.InitializeDatabaseAsync(); // would throw "schema is out of date" without the upgrade
+
+        using var scope = sp.CreateScope();
+        var tenantContext = scope.ServiceProvider.GetRequiredService<TenantContext>();
+        tenantContext.SetTenant(tenantId);
+        var settings = await scope.ServiceProvider.GetRequiredService<OrganizationService>().GetSettingsAsync();
+        Assert.Equal(new OrganizationSettingsDto("Existing Org", "existing", CheckPaperColor.Blue), settings);
+    }
+
+    [Fact]
+    public async Task Upgrades_are_idempotent_and_skip_new_databases()
+    {
+        await CreatePreviousReleaseDatabaseAsync();
+        await using var sp = Services();
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        Assert.Equal(["Tenants.CheckPaperColor"], await SchemaUpgrades.ApplyAsync(db));
+        Assert.Empty(await SchemaUpgrades.ApplyAsync(db));
+    }
+}

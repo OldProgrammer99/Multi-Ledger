@@ -41,6 +41,20 @@ public sealed class AuthController(AuthService auth, IOptions<RegistrationOption
 }
 
 [ApiController]
+[Route("api/organization")]
+public sealed class OrganizationController(OrganizationService organization) : ControllerBase
+{
+    /// <summary>The current organization's settings. Readable by every user (forms need them).</summary>
+    [HttpGet("settings")]
+    public async Task<ActionResult<OrganizationSettingsDto>> GetSettings(CancellationToken ct) => Ok(await organization.GetSettingsAsync(ct));
+
+    [HttpPut("settings")]
+    [Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<OrganizationSettingsDto>> UpdateSettings(UpdateOrganizationSettingsRequest req, CancellationToken ct) =>
+        Ok(await organization.UpdateSettingsAsync(req, ct));
+}
+
+[ApiController]
 [Route("api/users")]
 [Authorize(Policy = Policies.Admin)]
 public sealed class UsersController(UserService users) : ControllerBase

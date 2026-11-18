@@ -9,6 +9,8 @@ export type PaymentStatus = 'Succeeded' | 'Failed';
 export type JournalStatus = 'Draft' | 'Posted';
 
 export interface TenantDto { id: string; name: string; slug: string }
+export type CheckPaperColor = 'Blue' | 'Green';
+export interface OrganizationSettingsDto { name: string; slug: string; checkPaperColor: CheckPaperColor }
 export interface UserDto { id: string; email: string; displayName: string; role: UserRole; isActive: boolean; lastLoginUtc: string | null }
 export interface AuthResponse { token: string; expiresUtc: string; user: UserDto; tenant: TenantDto }
 

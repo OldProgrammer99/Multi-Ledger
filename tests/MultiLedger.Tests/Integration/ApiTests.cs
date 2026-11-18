@@ -245,6 +245,28 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Organization_settings_are_readable_by_all_and_changeable_by_admins_only()
+    {
+        var (admin, reg) = await RegisterAsync();
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("viewer@settings.test", "Viewer", Password, UserRole.Viewer)));
+        var viewer = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(viewer, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, "viewer@settings.test", Password)));
+        viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+
+        Assert.Equal(CheckPaperColor.Blue, (await Ok<OrganizationSettingsDto>(await viewer.GetAsync("/api/organization/settings"))).CheckPaperColor);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await viewer.PutAsJsonAsync("/api/organization/settings", new UpdateOrganizationSettingsRequest(CheckPaperColor.Green), Json)).StatusCode);
+
+        var updated = await Ok<OrganizationSettingsDto>(await admin.PutAsJsonAsync("/api/organization/settings", new UpdateOrganizationSettingsRequest(CheckPaperColor.Green), Json));
+        Assert.Equal(CheckPaperColor.Green, updated.CheckPaperColor);
+        Assert.Equal(CheckPaperColor.Green, (await Ok<OrganizationSettingsDto>(await viewer.GetAsync("/api/organization/settings"))).CheckPaperColor);
+
+        var invalid = await admin.PutAsync("/api/organization/settings", new StringContent("""{"checkPaperColor":"Purple"}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync("/api/organization/settings")).StatusCode);
+    }
+
+    [Fact]
     public async Task Role_changes_and_deactivation_take_effect_immediately()
     {
         var (admin, reg) = await RegisterAsync();

@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { formatMoney, humanize, todayIso } from '../format';
 import { useAction, useAsync } from '../hooks';
-import type { AccountDto, ClientDto, InvoiceDto, PaymentDirection, PaymentDto, PaymentMethod, PurchaseOrderDto, VendorDto } from '../types';
+import type { AccountDto, ClientDto, InvoiceDto, OrganizationSettingsDto, PaymentDirection, PaymentDto, PaymentMethod, PurchaseOrderDto, VendorDto } from '../types';
+import CheckWriter from './CheckWriter';
 import { ErrorBanner, Field, Panel } from './ui';
 
 const methods: PaymentMethod[] = ['Cash', 'Check', 'BankTransfer', 'Card'];
@@ -35,15 +36,18 @@ export default function PaymentForm({ direction, invoice, purchaseOrder, onClose
   const { busy, error, run } = useAction();
   const preset = !!(invoice || purchaseOrder);
 
-  const docs = useAsync<{ id: string; label: string; balance: number }[]>(async () => {
+  const docs = useAsync<{ id: string; label: string; balance: number; party: string }[]>(async () => {
     if (preset) return [];
     if (incoming) {
       const list = await api.get<InvoiceDto[]>('/invoices');
-      return list.filter((i) => open(i.status)).map((i) => ({ id: i.id, label: `INV-${i.number} · ${i.clientName}`, balance: i.balanceDue }));
+      return list.filter((i) => open(i.status)).map((i) => ({ id: i.id, label: `INV-${i.number} · ${i.clientName}`, balance: i.balanceDue, party: i.clientName }));
     }
     const list = await api.get<PurchaseOrderDto[]>('/purchase-orders');
-    return list.filter((p) => open(p.status)).map((p) => ({ id: p.id, label: `PO-${p.number} · ${p.vendorName}`, balance: p.balanceDue }));
+    return list.filter((p) => open(p.status)).map((p) => ({ id: p.id, label: `PO-${p.number} · ${p.vendorName}`, balance: p.balanceDue, party: p.vendorName }));
   }, [incoming, preset]);
+  // Only needed for the on-screen check; payments still work if this can't be loaded (paper defaults to blue).
+  const settings = useAsync<OrganizationSettingsDto | undefined>(
+    () => (incoming ? Promise.resolve(undefined) : api.get<OrganizationSettingsDto>('/organization/settings')), [incoming]);
   const parties = useAsync<{ id: string; name: string }[]>(() => (incoming ? api.get<ClientDto[]>('/clients') : api.get<VendorDto[]>('/vendors')), [incoming]);
   const accounts = useAsync(() => api.get<AccountDto[]>('/accounts?includeInactive=false'));
 
@@ -84,6 +88,14 @@ export default function PaymentForm({ direction, invoice, purchaseOrder, onClose
     : incoming ? 'Receive payment' : 'Make payment';
   const offsetAccounts = (accounts.data ?? []).filter((a) => a.systemTag !== 'Cash');
   const balance = invoice?.balanceDue ?? purchaseOrder?.balanceDue ?? docs.data?.find((d) => d.id === docId)?.balance;
+  const writingCheck = !incoming && method === 'Check';
+  const partySelect = (
+    <select value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label="Party">
+      <option value="">—</option>
+      {parties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>
+  );
+  const linkedPayee = purchaseOrder?.vendorName ?? docs.data?.find((d) => d.id === docId)?.party;
 
   return (
     <Panel title={title} onClose={onClose}>
@@ -99,13 +111,8 @@ export default function PaymentForm({ direction, invoice, purchaseOrder, onClose
               </select>
             </Field>
           )}
-          {!docId && (
-            <Field label={incoming ? 'Received from (optional)' : 'Paid to (optional)'}>
-              <select value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label="Party">
-                <option value="">—</option>
-                {parties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </Field>
+          {!docId && !writingCheck && (
+            <Field label={incoming ? 'Received from (optional)' : 'Paid to (optional)'}>{partySelect}</Field>
           )}
           {(!docId || !incoming) && (
             <Field label={incoming ? 'Credit account' : docId ? 'Charge to account (default: PO account)' : 'Charge to account'}>
@@ -115,23 +122,42 @@ export default function PaymentForm({ direction, invoice, purchaseOrder, onClose
               </select>
             </Field>
           )}
-          <Field label="Amount">
-            <input type="number" step="0.01" min="0.01" max={balance} value={amount} onChange={(e) => setAmount(Number(e.target.value))} required aria-label="Amount" />
-          </Field>
-          <Field label="Date"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+          {!writingCheck && (
+            <>
+              <Field label="Amount">
+                <input type="number" step="0.01" min="0.01" max={balance} value={amount} onChange={(e) => setAmount(Number(e.target.value))} required aria-label="Amount" />
+              </Field>
+              <Field label="Date"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+            </>
+          )}
           <Field label="Method">
             <select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)} aria-label="Method">
               {methods.map((m) => <option key={m} value={m}>{humanize(m)}</option>)}
             </select>
           </Field>
-          <Field label="Reference (check #, etc.)"><input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
-          <Field label="Memo"><input value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
+          {!writingCheck && (
+            <>
+              <Field label="Reference (check #, etc.)"><input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
+              <Field label="Memo"><input value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
+            </>
+          )}
           {incoming && method === 'Card' && (
             <Field label="Card token (from payment provider)">
               <input value={cardToken} onChange={(e) => setCardToken(e.target.value)} required />
             </Field>
           )}
         </div>
+        {writingCheck && (
+          <CheckWriter
+            paper={settings.data?.checkPaperColor ?? 'Blue'}
+            payerName={settings.data?.name ?? ''}
+            payee={docId ? <span className="check-payee-name">{linkedPayee}</span> : partySelect}
+            checkNumber={reference} onCheckNumber={setReference}
+            date={date} onDate={setDate}
+            amount={amount} onAmount={setAmount} maxAmount={balance}
+            memo={memo} onMemo={setMemo}
+          />
+        )}
         {incoming && method === 'Card' && (
           <p className="muted">Development gateway: <code>tok_visa</code> succeeds, <code>tok_decline</code> is declined. Card numbers are never sent to this server.</p>
         )}

@@ -47,6 +47,7 @@ public static class DependencyInjection
 
         services.AddScoped<AuthService>();
         services.AddScoped<UserService>();
+        services.AddScoped<OrganizationService>();
         services.AddScoped<AccountService>();
         services.AddScoped<ClientService>();
         services.AddScoped<VendorService>();
@@ -74,6 +75,7 @@ public static class DependencyInjection
                 Directory.CreateDirectory(dir);
         }
         await db.Database.EnsureCreatedAsync(ct);
+        await SchemaUpgrades.ApplyAsync(db, ct);
         await VerifySchemaAsync(db, ct);
     }
 

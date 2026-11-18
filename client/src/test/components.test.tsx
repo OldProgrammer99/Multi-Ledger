@@ -98,7 +98,40 @@ describe('routing and authentication', () => {
     await waitFor(() => expect(screen.getByText('Vic Viewer')).toBeInTheDocument());
     expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Data Export' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Invoices' })).toBeInTheDocument();
+  });
+});
+
+describe('settings', () => {
+  it('lets an administrator switch the check paper to green', async () => {
+    sessionStore.set({
+      token: 't', expiresUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { id: 'u1', email: 'owner@acme.test', displayName: 'Olivia Owner', role: 'Admin', isActive: true, lastLoginUtc: null },
+      tenant: { id: 't1', name: 'Acme Builders', slug: 'acme' },
+    });
+    let stored = 'Blue';
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/organization/settings') && init?.method === 'PUT') stored = JSON.parse(init.body as string).checkPaperColor;
+      const body = url.startsWith('/api/organization/settings') ? { name: 'Acme Builders', slug: 'acme', checkPaperColor: stored } : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderApp('/settings');
+    const user = userEvent.setup();
+    const blue = await screen.findByRole('radio', { name: 'Blue safety paper' });
+    await waitFor(() => expect(blue).toBeChecked());
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(); // nothing changed yet
+
+    await user.click(screen.getByRole('radio', { name: 'Green safety paper' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!;
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ checkPaperColor: 'Green' });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Green safety paper' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
   });
 });
 

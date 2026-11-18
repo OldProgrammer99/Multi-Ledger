@@ -13,6 +13,7 @@ import LedgerPage from './pages/LedgerPage';
 import AccountsPage from './pages/AccountsPage';
 import UsersPage from './pages/UsersPage';
 import ExportsPage from './pages/ExportsPage';
+import SettingsPage from './pages/SettingsPage';
 
 function RequireAuth() {
   const { session } = useAuth();
@@ -34,6 +35,7 @@ function Layout() {
     ['/accounts', 'Chart of Accounts', true],
     ['/exports', 'Data Export', canWrite],
     ['/users', 'Users', hasRole('Admin')],
+    ['/settings', 'Settings', hasRole('Admin')],
   ];
   return (
     <div className="shell">
@@ -78,6 +80,7 @@ export default function App() {
         <Route path="accounts" element={<AccountsPage />} />
         <Route path="exports" element={<ExportsPage />} />
         <Route path="users" element={<UsersPage />} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

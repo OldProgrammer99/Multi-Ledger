@@ -177,6 +177,8 @@ docker compose start multiledger && rm /tmp/restore.db
 
 - **Schema migrations:** the schema is created with `EnsureCreated`, which **cannot upgrade an existing database**.
   At startup the app checks every table and column. If the database predates the current schema, startup fails with a clear "schema is out of date" error rather than failing mid-request.
-  To upgrade a test database, back it up and delete it. Before holding real data, switch to EF Core migrations (`dotnet ef migrations add Initial`) and apply them in the deploy pipeline.
+  **Added columns** are handled by `SchemaUpgrades` (`src/MultiLedger.Infrastructure/Data/SchemaUpgrades.cs`). Startup adds any listed column that is missing, with a default value, on SQLite and SQL Server, and existing data is kept.
+  When you add a property to an entity, add its column to that list, or startup will fail on existing databases. Back up the database before deploying a schema change.
+  Anything else (renames, removals, type changes, new tables) needs EF Core migrations (`dotnet ef migrations add Initial`) applied in the deploy pipeline. Switch to migrations before making such a change.
 - **Real card processor:** replace `SimulatedPaymentGateway` with a real `IPaymentGateway` implementation (e.g. Stripe PaymentIntents). Store its secret in configuration, use its client SDK (Stripe Elements) to tokenize cards in the browser, and add refunds and webhook reconciliation.
 - **More features:** add paging to the list endpoints for large tenants, an audit log, and password reset by email.

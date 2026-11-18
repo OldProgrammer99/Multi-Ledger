@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDaysIso, calculateTotals, formatDate, formatMoney, humanize, round2 } from '../format';
+import { addDaysIso, amountInWords, calculateTotals, formatDate, formatMoney, humanize, round2 } from '../format';
 
 describe('round2', () => {
   it.each([
@@ -49,5 +49,27 @@ describe('formatting', () => {
   it('humanizes enum names', () => {
     expect(humanize('PartiallyPaid')).toBe('Partially Paid');
     expect(humanize('Draft')).toBe('Draft');
+  });
+});
+
+describe('amountInWords', () => {
+  it.each([
+    [0, 'Zero and 00/100'],
+    [5, 'Five and 00/100'],
+    [0.07, 'Zero and 07/100'],
+    [13.5, 'Thirteen and 50/100'],
+    [21, 'Twenty-one and 00/100'],
+    [90.1, 'Ninety and 10/100'],
+    [100, 'One hundred and 00/100'],
+    [1234.56, 'One thousand two hundred thirty-four and 56/100'],
+    [1000000, 'One million and 00/100'],
+    [2005017.99, 'Two million five thousand seventeen and 99/100'],
+    [0.999, 'One and 00/100'],
+  ])('writes %f as "%s"', (amount, words) => {
+    expect(amountInWords(amount)).toBe(words);
+  });
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, 1e12])('returns nothing for %f', (amount) => {
+    expect(amountInWords(amount)).toBe('');
   });
 });
