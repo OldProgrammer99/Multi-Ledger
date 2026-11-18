@@ -4,6 +4,7 @@ import { formatMoney, humanize, todayIso } from '../format';
 import { useAction, useAsync } from '../hooks';
 import type { AccountDto, ClientDto, InvoiceDto, OrganizationSettingsDto, PaymentDirection, PaymentDto, PaymentMethod, PurchaseOrderDto, VendorDto } from '../types';
 import CheckWriter from './CheckWriter';
+import NumberInput from './NumberInput';
 import { ErrorBanner, Field, Panel } from './ui';
 
 const methods: PaymentMethod[] = ['Cash', 'Check', 'BankTransfer', 'Card'];
@@ -125,7 +126,7 @@ export default function PaymentForm({ direction, invoice, purchaseOrder, onClose
           {!writingCheck && (
             <>
               <Field label="Amount">
-                <input type="number" step="0.01" min="0.01" max={balance} value={amount} onChange={(e) => setAmount(Number(e.target.value))} required aria-label="Amount" />
+                <NumberInput step="0.01" min="0.01" max={balance} value={amount} onValueChange={setAmount} required aria-label="Amount" />
               </Field>
               <Field label="Date"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
             </>

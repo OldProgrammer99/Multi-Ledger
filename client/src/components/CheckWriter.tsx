@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { amountInWords } from '../format';
+import NumberInput from './NumberInput';
 import type { CheckPaperColor } from '../types';
 
 interface Props {
@@ -47,8 +48,8 @@ export default function CheckWriter(p: Props) {
         </label>
         <label className="check-amount">
           <span>$</span>
-          <input type="number" step="0.01" min="0.01" max={p.maxAmount} value={p.amount}
-            onChange={(e) => p.onAmount(Number(e.target.value))} required aria-label="Amount" />
+          <NumberInput step="0.01" min="0.01" max={p.maxAmount} value={p.amount}
+            onValueChange={p.onAmount} required aria-label="Amount" />
         </label>
       </div>
 

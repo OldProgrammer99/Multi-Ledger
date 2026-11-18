@@ -5,6 +5,7 @@ import { addDaysIso, formatMoney, todayIso } from '../format';
 import type { AccountDto, ClientDto, EstimateDto, LineItemInput, VendorDto } from '../types';
 import LineItemsEditor, { emptyLine } from './LineItemsEditor';
 import { ErrorBanner, Field } from './ui';
+import NumberInput from './NumberInput';
 
 export type DocumentKind = 'estimate' | 'invoice' | 'purchaseOrder';
 
@@ -92,7 +93,7 @@ export default function DocumentForm({ kind, initial, busy, error, onSubmit, onC
           <input type="date" value={value.secondDate} onChange={(e) => set('secondDate', e.target.value)} required={cfg.secondRequired} />
         </Field>
         <Field label="Tax rate (%)">
-          <input type="number" min="0" max="100" step="0.001" value={value.taxRate} onChange={(e) => set('taxRate', Number(e.target.value))} />
+          <NumberInput min="0" max="100" step="0.001" value={value.taxRate} onValueChange={(v) => set('taxRate', v)} />
         </Field>
         {cfg.linkEstimate && (
           <Field label="Linked estimate (optional)">

@@ -1,5 +1,6 @@
 import { calculateTotals, formatMoney, round2 } from '../format';
 import type { LineItemInput } from '../types';
+import NumberInput from './NumberInput';
 
 interface Props {
   lines: LineItemInput[];
@@ -34,12 +35,12 @@ export default function LineItemsEditor({ lines, taxRate, onChange }: Props) {
                   onChange={(e) => update(i, { description: e.target.value })} />
               </td>
               <td className="num">
-                <input aria-label={`Line ${i + 1} quantity`} type="number" min="0.0001" step="any" value={l.quantity}
-                  onChange={(e) => update(i, { quantity: Number(e.target.value) })} />
+                <NumberInput aria-label={`Line ${i + 1} quantity`} min="0.0001" step="any" value={l.quantity}
+                  onValueChange={(v) => update(i, { quantity: v })} />
               </td>
               <td className="num">
-                <input aria-label={`Line ${i + 1} unit price`} type="number" min="0" step="0.01" value={l.unitPrice}
-                  onChange={(e) => update(i, { unitPrice: Number(e.target.value) })} />
+                <NumberInput aria-label={`Line ${i + 1} unit price`} min="0" step="0.01" value={l.unitPrice}
+                  onValueChange={(v) => update(i, { unitPrice: v })} />
               </td>
               <td className="num">{formatMoney(round2(l.quantity * l.unitPrice))}</td>
               <td>

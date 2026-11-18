@@ -115,6 +115,7 @@ describe('PaymentForm', () => {
     const amount = within(check).getByLabelText('Amount');
     await user.clear(amount);
     await user.type(amount, '1234.56');
+    expect(amount).toHaveDisplayValue('1234.56'); // no leading zero after clearing
     expect(within(check).getByTestId('amount-in-words')).toHaveTextContent('One thousand two hundred thirty-four and 56/100');
     await user.type(within(check).getByLabelText('Memo'), 'Lumber, May');
     expect(within(check).queryByLabelText('Account')).not.toBeInTheDocument();

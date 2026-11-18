@@ -5,6 +5,7 @@ import { ErrorBanner, Field, Loading, PageHeader, Panel, StatusBadge } from '../
 import { formatDate, formatMoney, humanize, round2, todayIso } from '../format';
 import { useAction, useAsync } from '../hooks';
 import type { AccountDto, JournalEntryDto, JournalLineInput } from '../types';
+import NumberInput from '../components/NumberInput';
 
 const blankLine = (): JournalLineInput => ({ accountId: '', debit: 0, credit: 0, description: '' });
 
@@ -75,8 +76,8 @@ export default function JournalPage() {
                       </select>
                     </td>
                     <td><input value={l.description ?? ''} onChange={(e) => setLine(i, { description: e.target.value })} /></td>
-                    <td className="num"><input aria-label={`Line ${i + 1} debit`} type="number" min="0" step="0.01" value={l.debit} onChange={(e) => setLine(i, { debit: Number(e.target.value), credit: Number(e.target.value) > 0 ? 0 : l.credit })} /></td>
-                    <td className="num"><input aria-label={`Line ${i + 1} credit`} type="number" min="0" step="0.01" value={l.credit} onChange={(e) => setLine(i, { credit: Number(e.target.value), debit: Number(e.target.value) > 0 ? 0 : l.debit })} /></td>
+                    <td className="num"><NumberInput aria-label={`Line ${i + 1} debit`} min="0" step="0.01" value={l.debit} onValueChange={(v) => setLine(i, { debit: v, credit: v > 0 ? 0 : l.credit })} /></td>
+                    <td className="num"><NumberInput aria-label={`Line ${i + 1} credit`} min="0" step="0.01" value={l.credit} onValueChange={(v) => setLine(i, { credit: v, debit: v > 0 ? 0 : l.debit })} /></td>
                     <td>{editing.lines.length > 2 && <button type="button" className="link danger" onClick={() => setEditing({ ...editing, lines: editing.lines.filter((_, idx) => idx !== i) })}>Remove</button>}</td>
                   </tr>
                 ))}
