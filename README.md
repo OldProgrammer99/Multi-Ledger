@@ -166,7 +166,7 @@ docker run --rm --volumes-from "$(docker compose ps -aq multiledger)" -v /tmp/re
 docker compose start multiledger && rm /tmp/restore.db
 ```
 
-**Sample data** for demos and testing. This fills an organization that has no clients, vendors, employees or transactions yet with history for a small remodeling contractor:
+**Sample data** for demos and testing. This fills an organization that has no estimates, invoices, purchase orders, payments, journal entries or employees yet (existing clients and vendors are left as they are) with history for a small remodeling contractor:
 - 36 clients, 4 vendors and 6 hourly employees
 - 5–10 estimates a month, 75% accepted
 - purchase orders for materials (10–30% of each job's price) and crew time (labor 50–60%), so jobs average about 30% profit

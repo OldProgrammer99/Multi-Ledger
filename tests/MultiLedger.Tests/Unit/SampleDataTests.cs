@@ -115,6 +115,23 @@ public sealed class SampleDataTests(SampleDataFixture fixture) : IClassFixture<S
             new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions("demo", Months: 1)));
 
     [Fact]
+    public async Task Leaves_existing_clients_and_vendors_alone()
+    {
+        using var other = await _db.CreateTenantAsync($"has-{Guid.NewGuid():N}"[..20]);
+        var client = await other.AddClientAsync("Existing Client");
+        var vendor = await other.AddVendorAsync("Existing Vendor");
+        var slug = await other.Db.Tenants.Where(t => t.Id == other.TenantId).Select(t => t.Slug).SingleAsync();
+
+        await new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions(slug, Months: 2, Seed: 7));
+
+        using var after = _db.Session(other.TenantId);
+        Assert.Equal(5, await after.Db.Vendors.CountAsync()); // four generated, plus the existing one
+        Assert.Equal("Existing Client", (await after.Clients.GetAsync(client.Id)).Name);
+        Assert.False(await after.Db.Estimates.AnyAsync(e => e.ClientId == client.Id));
+        Assert.False(await after.Db.PurchaseOrders.AnyAsync(p => p.VendorId == vendor.Id));
+    }
+
+    [Fact]
     public async Task Is_repeatable_for_the_same_seed()
     {
         using var other = await _db.CreateTenantAsync($"demo-{Guid.NewGuid():N}"[..20]);

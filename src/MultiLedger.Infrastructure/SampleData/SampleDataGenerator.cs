@@ -354,9 +354,10 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
     private async Task EnsureEmptyAsync(CancellationToken ct)
     {
         await using var db = new AppDbContext(dbOptions, _tenant);
-        if (await db.Clients.AnyAsync(ct) || await db.Vendors.AnyAsync(ct) || await db.Estimates.AnyAsync(ct) || await db.Invoices.AnyAsync(ct)
-            || await db.JournalEntries.AnyAsync(ct) || await db.Employees.AnyAsync(ct) || await db.Payments.AnyAsync(ct))
-            throw new DomainException("Sample data can only be added to an organization that has no clients, vendors, employees or transactions yet.");
+        // Existing clients and vendors are left alone (sample jobs use their own); any transactions or payroll would mix with the history.
+        if (await db.Estimates.AnyAsync(ct) || await db.Invoices.AnyAsync(ct) || await db.PurchaseOrders.AnyAsync(ct) || await db.Payments.AnyAsync(ct)
+            || await db.JournalEntries.AnyAsync(ct) || await db.Employees.AnyAsync(ct) || await db.Timecards.AnyAsync(ct))
+            throw new DomainException("Sample data can only be added to an organization with no estimates, invoices, purchase orders, payments, journal entries or employees yet.");
     }
 
     /// <summary>Runs one simulated day's work in its own DbContext, with the clock set to that day.</summary>
