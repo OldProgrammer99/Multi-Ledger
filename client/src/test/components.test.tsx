@@ -102,6 +102,38 @@ describe('routing and authentication', () => {
   });
 });
 
+describe('balance sheet export', () => {
+  it('downloads the Excel balance sheet for the chosen years', async () => {
+    sessionStore.set({
+      token: 't', expiresUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { id: 'u1', email: 'owner@acme.test', displayName: 'Olivia Owner', role: 'Admin', isActive: true, lastLoginUtc: null },
+      tenant: { id: 't1', name: 'Acme Builders', slug: 'acme' },
+    });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Blob(['xlsx']), {
+      status: 200,
+      headers: { 'Content-Disposition': 'attachment; filename=acme-balance-sheet-2024-2025.xlsx' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const createObjectURL = vi.fn(() => 'blob:balance-sheet');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+
+    renderApp('/exports');
+    const user = userEvent.setup();
+    const thisYear = new Date().getFullYear();
+    await user.selectOptions(await screen.findByLabelText('First year'), String(thisYear - 1));
+    await user.selectOptions(screen.getByLabelText('Last year'), String(thisYear - 2));
+    expect(screen.getByRole('button', { name: 'Download .xlsx' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('The first year must be on or before the last year.');
+
+    await user.selectOptions(screen.getByLabelText('Last year'), String(thisYear));
+    await user.click(screen.getByRole('button', { name: 'Download .xlsx' }));
+
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+    const exportCall = fetchMock.mock.calls.find(([url]) => url.includes('/exports/balance-sheet'));
+    expect(exportCall?.[0]).toBe(`/api/exports/balance-sheet?fromYear=${thisYear - 1}&toYear=${thisYear}`);
+  });
+});
+
 describe('LineItemsEditor', () => {
   function Harness() {
     const [lines, setLines] = useState<LineItemInput[]>([{ description: 'Labor', quantity: 2, unitPrice: 50 }]);

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using MultiLedger.Api.Infrastructure;
 using MultiLedger.Domain.Ledger;
 using MultiLedger.Infrastructure.Contracts;
+using MultiLedger.Infrastructure.Reports;
 using MultiLedger.Infrastructure.Services;
 
 namespace MultiLedger.Api.Controllers;
@@ -79,10 +80,19 @@ public sealed class LedgerController(LedgerService ledger) : ControllerBase
 [ApiController]
 [Route("api/exports")]
 [Authorize(Policy = Policies.CanWrite)]
-public sealed class ExportsController(ExportService exports) : ControllerBase
+public sealed class ExportsController(ExportService exports, BalanceSheetService balanceSheets) : ControllerBase
 {
     [HttpGet]
     public ActionResult<IReadOnlyList<string>> Datasets() => Ok(ExportService.Datasets);
+
+    /// <summary>Year-end balance sheets for fromYear..toYear as an Excel workbook, with major problems highlighted.</summary>
+    [HttpGet("balance-sheet")]
+    public async Task<IActionResult> BalanceSheet([FromQuery] int? fromYear, [FromQuery] int? toYear, CancellationToken ct)
+    {
+        var file = await balanceSheets.ExportXlsxAsync(fromYear, toYear, ct);
+        Response.Headers.CacheControl = "no-store";
+        return File(file.Content, file.ContentType, file.FileName);
+    }
 
     [HttpGet("{dataset}")]
     public async Task<IActionResult> Export(string dataset, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)

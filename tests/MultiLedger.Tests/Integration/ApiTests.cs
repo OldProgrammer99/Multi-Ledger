@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ClosedXML.Excel;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -13,6 +14,7 @@ using Microsoft.IdentityModel.Tokens;
 using MultiLedger.Domain.Sales;
 using MultiLedger.Domain.Tenancy;
 using MultiLedger.Infrastructure.Contracts;
+using MultiLedger.Infrastructure.Reports;
 
 namespace MultiLedger.Tests.Integration;
 
@@ -132,6 +134,25 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var res = await open.CreateClient().PostAsJsonAsync("/api/auth/register",
             new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password), Json);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Balance_sheet_downloads_as_an_excel_workbook()
+    {
+        var (client, auth) = await RegisterAsync();
+        var year = DateTime.UtcNow.Year;
+
+        var res = await client.GetAsync($"/api/exports/balance-sheet?fromYear={year - 1}&toYear={year}");
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(BalanceSheetService.XlsxContentType, res.Content.Headers.ContentType?.MediaType);
+        var disposition = res.Content.Headers.ContentDisposition!;
+        Assert.Equal($"{auth.Tenant.Slug}-balance-sheet-{year - 1}-{year}.xlsx", disposition.FileNameStar ?? disposition.FileName!.Trim('"'));
+        using var wb = new XLWorkbook(await res.Content.ReadAsStreamAsync());
+        Assert.Equal(auth.Tenant.Name, wb.Worksheet(BalanceSheetWorkbook.StatementSheet).Cell(1, 1).GetString());
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/exports/balance-sheet?fromYear={year}&toYear={year + 1}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync("/api/exports/balance-sheet")).StatusCode);
     }
 
     [Fact]

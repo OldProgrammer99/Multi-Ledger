@@ -7,6 +7,7 @@ using MultiLedger.Domain.Tenancy;
 using MultiLedger.Infrastructure.Data;
 using MultiLedger.Infrastructure.Payments;
 using MultiLedger.Infrastructure.Security;
+using MultiLedger.Infrastructure.Reports;
 using MultiLedger.Infrastructure.Services;
 using MultiLedger.Infrastructure.Tenancy;
 
@@ -56,6 +57,7 @@ public static class DependencyInjection
         services.AddScoped<JournalService>();
         services.AddScoped<LedgerService>();
         services.AddScoped<ExportService>();
+        services.AddScoped<BalanceSheetService>();
         return services;
     }
 

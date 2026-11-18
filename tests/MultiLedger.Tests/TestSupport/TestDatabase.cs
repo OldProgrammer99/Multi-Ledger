@@ -7,6 +7,7 @@ using MultiLedger.Infrastructure.Contracts;
 using MultiLedger.Infrastructure.Data;
 using MultiLedger.Infrastructure.Payments;
 using MultiLedger.Infrastructure.Security;
+using MultiLedger.Infrastructure.Reports;
 using MultiLedger.Infrastructure.Services;
 using MultiLedger.Infrastructure.Tenancy;
 
@@ -91,6 +92,7 @@ public sealed class TenantSession : IDisposable
         Payments = new PaymentService(db, Journal, database.Gateway, context);
         Ledger = new LedgerService(db, database.Clock);
         Exports = new ExportService(db, Ledger, context, database.Clock);
+        BalanceSheets = new BalanceSheetService(db, context, database.Clock);
         Users = new UserService(db, context, database.Hasher);
         Vendors = new VendorService(db);
         PurchaseOrders = new PurchaseOrderService(db);
@@ -126,6 +128,7 @@ public sealed class TenantSession : IDisposable
     public PaymentService Payments { get; }
     public LedgerService Ledger { get; }
     public ExportService Exports { get; }
+    public BalanceSheetService BalanceSheets { get; }
     public UserService Users { get; }
 
     public Task<ClientDto> AddClientAsync(string name = "Acme Corp") =>
