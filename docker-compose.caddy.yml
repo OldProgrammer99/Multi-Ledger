@@ -1,0 +1,37 @@
+# Public deployment (e.g. a small VPS): Caddy terminates HTTPS with automatic Let's Encrypt
+# certificates and is the only service reachable from the internet. Layer it over the base file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build
+#
+# or put COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml in .env and use plain `docker compose`.
+# Requirements: SITE_DOMAIN and ACME_EMAIL in .env, a DNS A/AAAA record for SITE_DOMAIN pointing at
+# this server, and inbound TCP 80 + 443 (and UDP 443 for HTTP/3) open in the firewall.
+services:
+  multiledger:
+    # Not published on the host: only Caddy can reach the app, over the compose network.
+    ports: !reset []
+    environment:
+      # Use the client IP/scheme from Caddy's X-Forwarded-* headers (per-client auth rate limiting,
+      # correct request scheme). Safe only because the app port is not published above.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - multiledger
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_DOMAIN: "${SITE_DOMAIN:?Set SITE_DOMAIN in .env (e.g. ledger-test.example.com)}"
+      ACME_EMAIL: "${ACME_EMAIL:?Set ACME_EMAIL in .env (Let's Encrypt expiry notices)}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data      # certificates and keys: keep this volume
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,55 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using MultiLedger.Api.Infrastructure;
+using MultiLedger.Infrastructure.Contracts;
+using MultiLedger.Infrastructure.Services;
+
+namespace MultiLedger.Api.Controllers;
+
+[ApiController]
+[Route("api/auth")]
+public sealed class AuthController(AuthService auth) : ControllerBase
+{
+    /// <summary>Sign up a new customer organization and its first administrator.</summary>
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Register(RegisterTenantRequest req, CancellationToken ct) =>
+        Ok(await auth.RegisterTenantAsync(req, ct));
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Login(LoginRequest req, CancellationToken ct) =>
+        Ok(await auth.LoginAsync(req, ct));
+
+    [HttpGet("me")]
+    public async Task<IActionResult> Me(CancellationToken ct)
+    {
+        var (user, tenant) = await auth.GetCurrentAsync(ct);
+        return Ok(new { user, tenant });
+    }
+}
+
+[ApiController]
+[Route("api/users")]
+[Authorize(Policy = Policies.Admin)]
+public sealed class UsersController(UserService users) : ControllerBase
+{
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<UserDto>>> List(CancellationToken ct) => Ok(await users.ListAsync(ct));
+
+    [HttpPost]
+    public async Task<ActionResult<UserDto>> Create(CreateUserRequest req, CancellationToken ct) => Ok(await users.CreateAsync(req, ct));
+
+    [HttpPut("{id:guid}")]
+    public async Task<ActionResult<UserDto>> Update(Guid id, UpdateUserRequest req, CancellationToken ct) => Ok(await users.UpdateAsync(id, req, ct));
+
+    [HttpPost("{id:guid}/reset-password")]
+    public async Task<IActionResult> ResetPassword(Guid id, ResetPasswordRequest req, CancellationToken ct)
+    {
+        await users.ResetPasswordAsync(id, req, ct);
+        return NoContent();
+    }
+}

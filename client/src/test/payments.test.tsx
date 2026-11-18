@@ -1,0 +1,98 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import PaymentForm from '../components/PaymentForm';
+import type { AccountDto, InvoiceDto, PurchaseOrderDto } from '../types';
+
+const accounts: Partial<AccountDto>[] = [
+  { id: 'cash', code: '1000', name: 'Cash', systemTag: 'Cash', type: 'Asset' },
+  { id: 'deposits', code: '2300', name: 'Customer Deposits', systemTag: 'CustomerDeposits', type: 'Liability' },
+  { id: 'opex', code: '6000', name: 'Operating Expenses', systemTag: 'None', type: 'Expense' },
+];
+const invoices: Partial<InvoiceDto>[] = [
+  { id: 'inv1', number: 7, clientName: 'Globex', status: 'Issued', balanceDue: 250 },
+  { id: 'inv2', number: 8, clientName: 'Globex', status: 'Paid', balanceDue: 0 },
+];
+const pos: Partial<PurchaseOrderDto>[] = [{ id: 'po1', number: 3, vendorName: 'Lumber Yard', status: 'Issued', balanceDue: 900 }];
+
+function mockApi() {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const body =
+      init?.method === 'POST' ? { id: 'p1', number: 1, amount: JSON.parse(init.body as string).amount, status: 'Succeeded' } :
+      url.startsWith('/api/accounts') ? accounts :
+      url.startsWith('/api/invoices') ? invoices :
+      url.startsWith('/api/purchase-orders') ? pos :
+      url.startsWith('/api/clients') ? [{ id: 'c1', name: 'Globex' }] :
+      url.startsWith('/api/vendors') ? [{ id: 'v1', name: 'Lumber Yard' }] : [];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+const postedBody = (fetchMock: ReturnType<typeof mockApi>) => {
+  const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
+  return JSON.parse(call[1]!.body as string);
+};
+
+describe('PaymentForm', () => {
+  it('records an unlinked incoming payment to Customer Deposits by default', async () => {
+    const fetchMock = mockApi();
+    const onRecorded = vi.fn();
+    render(<PaymentForm direction="Incoming" onClose={() => {}} onRecorded={onRecorded} />);
+    const user = userEvent.setup();
+
+    // Only open invoices are offered for linking; the cash account is never offered as the offset.
+    await waitFor(() => expect(screen.getByRole('option', { name: /INV-7/ })).toBeInTheDocument());
+    expect(screen.queryByRole('option', { name: /INV-8/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /1000 · Cash/ })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Party'), 'c1');
+    const amount = screen.getByLabelText('Amount');
+    await user.clear(amount);
+    await user.type(amount, '500');
+    await user.click(screen.getByRole('button', { name: 'Record receipt' }));
+
+    await waitFor(() => expect(onRecorded).toHaveBeenCalled());
+    expect(postedBody(fetchMock)).toMatchObject({
+      direction: 'Incoming', amount: 500, invoiceId: null, clientId: 'c1', accountId: null, purchaseOrderId: null, vendorId: null,
+    });
+  });
+
+  it('links an incoming payment to an invoice and defaults the amount to its balance', async () => {
+    const fetchMock = mockApi();
+    render(<PaymentForm direction="Incoming" onClose={() => {}} onRecorded={() => {}} />);
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('option', { name: /INV-7/ })).toBeInTheDocument());
+
+    await user.selectOptions(screen.getByLabelText('Linked document'), 'inv1');
+    expect(screen.getByLabelText('Amount')).toHaveValue(250);
+    expect(screen.queryByLabelText('Party')).not.toBeInTheDocument(); // party comes from the invoice
+    await user.click(screen.getByRole('button', { name: 'Record receipt' }));
+
+    await waitFor(() => expect(postedBody(fetchMock)).toMatchObject({ invoiceId: 'inv1', amount: 250, clientId: null }));
+  });
+
+  it('records an outgoing payment against a purchase order', async () => {
+    const fetchMock = mockApi();
+    const po = pos[0] as PurchaseOrderDto;
+    render(<PaymentForm direction="Outgoing" purchaseOrder={po} onClose={() => {}} onRecorded={() => {}} />);
+    const user = userEvent.setup();
+
+    expect(screen.getByText(/Pay purchase order — PO-3/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Amount')).toHaveValue(900);
+    await user.click(screen.getByRole('button', { name: 'Record payment' }));
+
+    await waitFor(() => expect(postedBody(fetchMock)).toMatchObject({
+      direction: 'Outgoing', purchaseOrderId: 'po1', invoiceId: null, amount: 900, cardToken: null,
+    }));
+  });
+
+  it('requires an account for an unlinked outgoing payment', async () => {
+    mockApi();
+    render(<PaymentForm direction="Outgoing" onClose={() => {}} onRecorded={() => {}} />);
+    await waitFor(() => expect(screen.getByRole('option', { name: /PO-3/ })).toBeInTheDocument());
+    expect(screen.getByLabelText('Account')).toBeRequired();
+    expect(screen.getByRole('option', { name: /6000 · Operating Expenses/ })).toBeInTheDocument();
+  });
+});

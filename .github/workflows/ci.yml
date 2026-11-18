@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        run: npm ci --no-fund --no-audit
+        working-directory: client
+
+      - name: Run all tests (gate)
+        run: bash scripts/test.sh
+
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: artifacts/test-results
+
+      - name: Build deployable package
+        run: |
+          (cd client && npm run build)
+          dotnet publish src/MultiLedger.Api/MultiLedger.Api.csproj -c Release -o artifacts/publish
+          mkdir -p artifacts/publish/wwwroot
+          cp -R client/dist/. artifacts/publish/wwwroot/
+          rm -f artifacts/publish/appsettings.Development.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multiledger-package
+          path: artifacts/publish

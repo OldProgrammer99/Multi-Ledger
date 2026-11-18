@@ -1,0 +1,102 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import App from '../App';
+import { AuthProvider } from '../auth';
+import LineItemsEditor from '../components/LineItemsEditor';
+import { sessionStore } from '../api';
+import type { LineItemInput } from '../types';
+
+function renderApp(path = '/') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('routing and authentication', () => {
+  it('redirects unauthenticated users to the sign-in page', () => {
+    renderApp('/invoices');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Organization ID')).toBeInTheDocument();
+  });
+
+  it('signs in with organization, email and password and shows the dashboard', async () => {
+    const auth = {
+      token: 't', expiresUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { id: 'u1', email: 'owner@acme.test', displayName: 'Olivia Owner', role: 'Admin', isActive: true, lastLoginUtc: null },
+      tenant: { id: 't1', name: 'Acme Builders', slug: 'acme' },
+    };
+    const dashboard = { cashBalance: 1500, accountsReceivable: 250, revenueYearToDate: 1750, openInvoices: 2, overdueInvoices: 0, openEstimates: 1, activeClients: 3 };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify(url.endsWith('/auth/login') ? auth : dashboard), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderApp('/login');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Organization ID'), 'acme');
+    await user.type(screen.getByLabelText('Email'), 'owner@acme.test');
+    await user.type(screen.getByLabelText('Password'), 'Secret12345');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Acme Builders')).toBeInTheDocument();
+    expect(await screen.findByText('$1,500.00')).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({ tenantSlug: 'acme', email: 'owner@acme.test', password: 'Secret12345' });
+    expect(sessionStore.get()?.tenant.slug).toBe('acme');
+  });
+
+  it('shows the server error when sign-in fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ title: 'Invalid organization, email or password.' }), { status: 401, headers: { 'Content-Type': 'application/json' } })));
+    renderApp('/login');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Organization ID'), 'acme');
+    await user.type(screen.getByLabelText('Email'), 'x@y.test');
+    await user.type(screen.getByLabelText('Password'), 'wrongpass1');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid organization, email or password.');
+  });
+
+  it('hides admin-only navigation from viewers', async () => {
+    sessionStore.set({
+      token: 't', expiresUtc: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { id: 'u2', email: 'v@acme.test', displayName: 'Vic Viewer', role: 'Viewer', isActive: true, lastLoginUtc: null },
+      tenant: { id: 't1', name: 'Acme Builders', slug: 'acme' },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    renderApp('/');
+    await waitFor(() => expect(screen.getByText('Vic Viewer')).toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Data Export' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Invoices' })).toBeInTheDocument();
+  });
+});
+
+describe('LineItemsEditor', () => {
+  function Harness() {
+    const [lines, setLines] = useState<LineItemInput[]>([{ description: 'Labor', quantity: 2, unitPrice: 50 }]);
+    return <LineItemsEditor lines={lines} taxRate={10} onChange={setLines} />;
+  }
+
+  it('recalculates totals as lines are added and edited', async () => {
+    render(<Harness />);
+    expect(screen.getByTestId('doc-total')).toHaveTextContent('$110.00');
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '+ Add line' }));
+    await user.type(screen.getByLabelText('Line 2 description'), 'Materials');
+    const price = screen.getByLabelText('Line 2 unit price');
+    await user.clear(price);
+    await user.type(price, '25');
+
+    expect(screen.getByTestId('doc-total')).toHaveTextContent('$137.50');
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove' })[1]);
+    expect(screen.getByTestId('doc-total')).toHaveTextContent('$110.00');
+  });
+});

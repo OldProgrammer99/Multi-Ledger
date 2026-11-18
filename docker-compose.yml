@@ -1,0 +1,19 @@
+# Production-style container run. Put JWT_SIGNING_KEY in a .env file next to this file
+# (scripts/deploy.sh docker generates one). Terminate TLS in front of this container.
+services:
+  multiledger:
+    image: multiledger:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-5080}:8080"
+    environment:
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}"
+      # To use SQL Server instead of SQLite:
+      # Database__Provider: SqlServer
+      # ConnectionStrings__Default: "Server=...;Database=MultiLedger;User Id=...;Password=...;Encrypt=True"
+    volumes:
+      - multiledger-data:/app/App_Data
+
+volumes:
+  multiledger-data:

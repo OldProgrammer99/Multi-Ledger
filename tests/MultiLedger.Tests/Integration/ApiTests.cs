@@ -1,0 +1,287 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Tokens;
+using MultiLedger.Domain.Sales;
+using MultiLedger.Domain.Tenancy;
+using MultiLedger.Infrastructure.Contracts;
+
+namespace MultiLedger.Tests.Integration;
+
+public sealed class ApiFactory : WebApplicationFactory<Program>
+{
+    public const string SigningKey = "integration-test-signing-key-0123456789abcdef";
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"multiledger-test-{Guid.NewGuid():N}.db");
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = $"Data Source={_dbPath};Pooling=False",
+            ["Database:Provider"] = "Sqlite",
+            ["Jwt:SigningKey"] = SigningKey,
+            ["RateLimiting:AuthPermitPerMinute"] = "1000",
+            ["Security:UseHttpsRedirection"] = "false",
+        }));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        try { File.Delete(_dbPath); } catch (IOException) { /* best effort */ }
+    }
+}
+
+public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+    private const string Password = "Integration1Pass";
+
+    private HttpClient Anonymous() => factory.CreateClient();
+
+    private async Task<(HttpClient Client, AuthResponse Auth)> RegisterAsync(string? slug = null)
+    {
+        slug ??= "org-" + Guid.NewGuid().ToString("N")[..10];
+        var client = factory.CreateClient();
+        var res = await client.PostAsJsonAsync("/api/auth/register",
+            new RegisterTenantRequest($"{slug} LLC", slug, $"owner@{slug}.test", "Owner", Password), Json);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var auth = (await res.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
+        return (client, auth);
+    }
+
+    private static async Task<T> Ok<T>(HttpResponseMessage res)
+    {
+        var body = await res.Content.ReadAsStringAsync();
+        Assert.True(res.IsSuccessStatusCode, $"{(int)res.StatusCode}: {body}");
+        return JsonSerializer.Deserialize<T>(body, Json)!;
+    }
+
+    private static Task<HttpResponseMessage> Post<T>(HttpClient c, string url, T body) => c.PostAsJsonAsync(url, body, Json);
+
+    [Fact]
+    public async Task Health_endpoint_is_public()
+    {
+        var res = await Anonymous().GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("nosniff", res.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    [Theory]
+    [InlineData("/api/clients")]
+    [InlineData("/api/invoices")]
+    [InlineData("/api/journal")]
+    [InlineData("/api/ledger/trial-balance")]
+    [InlineData("/api/exports/clients")]
+    public async Task Api_requires_authentication(string url) =>
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync(url)).StatusCode);
+
+    [Fact]
+    public async Task Unknown_api_route_returns_404_not_the_spa()
+    {
+        var (client, _) = await RegisterAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/does-not-exist")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Register_login_and_me_round_trip()
+    {
+        var (_, reg) = await RegisterAsync();
+        var anon = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(anon, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, reg.User.Email, Password)));
+        Assert.Equal(reg.Tenant.Id, login.Tenant.Id);
+
+        var bad = await Post(anon, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, reg.User.Email, "WrongPassword9"));
+        Assert.Equal(HttpStatusCode.Unauthorized, bad.StatusCode);
+
+        anon.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+        var me = await anon.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        Assert.Contains(reg.Tenant.Slug, await me.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task One_customer_cannot_see_or_change_another_customers_data_over_http()
+    {
+        var (alpha, _) = await RegisterAsync();
+        var (bravo, _) = await RegisterAsync();
+
+        var client = await Ok<ClientDto>(await Post(alpha, "/api/clients", new UpsertClientRequest("Alpha Confidential", "a@a.test", null, null)));
+        var invoice = await Ok<InvoiceDto>(await Post(alpha, "/api/invoices", new UpsertInvoiceRequest(client.Id,
+            new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31), null, 0, [new LineItemInput("Work", 1, 500)])));
+
+        // Read
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.GetAsync($"/api/clients/{client.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.GetAsync($"/api/invoices/{invoice.Id}")).StatusCode);
+        Assert.DoesNotContain("Alpha Confidential", await bravo.GetStringAsync("/api/clients?includeInactive=true"));
+        Assert.DoesNotContain(invoice.Id.ToString(), await bravo.GetStringAsync("/api/invoices"));
+
+        // Write
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.PutAsJsonAsync($"/api/clients/{client.Id}",
+            new UpsertClientRequest("Hacked", null, null, null), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.DeleteAsync($"/api/clients/{client.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.PostAsync($"/api/invoices/{invoice.Id}/issue", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bravo.DeleteAsync($"/api/invoices/{invoice.Id}")).StatusCode);
+
+        // Reference
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(bravo, "/api/invoices", new UpsertInvoiceRequest(client.Id,
+            new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31), null, 0, [new LineItemInput("x", 1, 1)]))).StatusCode);
+
+        // Export
+        var csv = await bravo.GetStringAsync("/api/exports/clients");
+        Assert.DoesNotContain("Alpha Confidential", csv);
+
+        // Alpha's data is intact
+        Assert.Equal("Alpha Confidential", (await Ok<ClientDto>(await alpha.GetAsync($"/api/clients/{client.Id}"))).Name);
+        Assert.Equal(InvoiceStatus.Draft, (await Ok<InvoiceDto>(await alpha.GetAsync($"/api/invoices/{invoice.Id}"))).Status);
+    }
+
+    [Fact]
+    public async Task Forged_token_claiming_another_tenant_is_rejected()
+    {
+        var (_, alpha) = await RegisterAsync();
+        var (_, bravo) = await RegisterAsync();
+
+        // Signed with the WRONG key: rejected by signature validation.
+        var forged = CreateToken(alpha.User.Id, bravo.Tenant.Id, "attacker-key-that-is-long-enough-0123456789");
+        var c1 = Anonymous();
+        c1.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", forged);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c1.GetAsync("/api/clients")).StatusCode);
+
+        // Even validly signed, a user id that does not exist in the claimed tenant is rejected.
+        var mismatched = CreateToken(alpha.User.Id, bravo.Tenant.Id, ApiFactory.SigningKey);
+        var c2 = Anonymous();
+        c2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", mismatched);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c2.GetAsync("/api/clients")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Viewer_can_read_but_not_write_and_cannot_manage_users()
+    {
+        var (admin, reg) = await RegisterAsync();
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("viewer@x.test", "Viewer", Password, UserRole.Viewer)));
+
+        var viewer = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(viewer, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, "viewer@x.test", Password)));
+        viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/clients")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/ledger/trial-balance")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(viewer, "/api/clients", new UpsertClientRequest("X", null, null, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/exports/clients")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Role_changes_and_deactivation_take_effect_immediately()
+    {
+        var (admin, reg) = await RegisterAsync();
+        var user = await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("acct@x.test", "Acct", Password, UserRole.Accountant)));
+        var acct = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(acct, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, "acct@x.test", Password)));
+        acct.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+        Assert.Equal(HttpStatusCode.OK, (await Post(acct, "/api/clients", new UpsertClientRequest("Allowed", null, null, null))).StatusCode);
+
+        // Demote to viewer: the existing token loses write access.
+        await Ok<UserDto>(await admin.PutAsJsonAsync($"/api/users/{user.Id}", new UpdateUserRequest("Acct", UserRole.Viewer, true), Json));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(acct, "/api/clients", new UpsertClientRequest("Denied", null, null, null))).StatusCode);
+
+        // Deactivate: the existing token stops working.
+        await Ok<UserDto>(await admin.PutAsJsonAsync($"/api/users/{user.Id}", new UpdateUserRequest("Acct", UserRole.Viewer, false), Json));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await acct.GetAsync("/api/clients")).StatusCode);
+    }
+
+    [Fact]
+    public async Task End_to_end_estimate_invoice_payment_and_reports()
+    {
+        var (api, _) = await RegisterAsync();
+        var client = await Ok<ClientDto>(await Post(api, "/api/clients", new UpsertClientRequest("Globex", "ap@globex.test", "555-0100", "1 Main St")));
+
+        var estimate = await Ok<EstimateDto>(await Post(api, "/api/estimates", new UpsertEstimateRequest(client.Id,
+            new DateOnly(2026, 3, 1), new DateOnly(2026, 3, 31), null, 10, [new LineItemInput("Design", 4, 125)])));
+        await Ok<EstimateDto>(await api.PostAsync($"/api/estimates/{estimate.Id}/accept", null));
+        var invoice = await Ok<InvoiceDto>(await api.PostAsync($"/api/estimates/{estimate.Id}/convert", null));
+        Assert.Equal(550m, invoice.Total);
+
+        invoice = await Ok<InvoiceDto>(await api.PostAsync($"/api/invoices/{invoice.Id}/issue", null));
+        Assert.Equal(InvoiceStatus.Issued, invoice.Status);
+
+        var declined = await Post(api, "/api/payments", new RecordPaymentRequest(invoice.Id, new DateOnly(2026, 3, 5), 550, PaymentMethod.Card, null, "tok_decline"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, declined.StatusCode);
+
+        var payment = await Ok<PaymentDto>(await Post(api, "/api/payments", new RecordPaymentRequest(invoice.Id, new DateOnly(2026, 3, 5), 550, PaymentMethod.Card, null, "tok_visa")));
+        Assert.Equal(PaymentStatus.Succeeded, payment.Status);
+
+        var overpay = await Post(api, "/api/payments", new RecordPaymentRequest(invoice.Id, new DateOnly(2026, 3, 6), 1, PaymentMethod.Cash, null, null));
+        Assert.Equal(HttpStatusCode.BadRequest, overpay.StatusCode);
+
+        var tb = await Ok<TrialBalanceDto>(await api.GetAsync("/api/ledger/trial-balance"));
+        Assert.True(tb.IsBalanced);
+        Assert.Equal(550m, tb.TotalDebit);
+
+        var journal = await Ok<List<JournalEntryDto>>(await api.GetAsync("/api/journal"));
+        Assert.Equal(2, journal.Count);
+
+        var zip = await api.GetAsync("/api/exports/all");
+        Assert.Equal("application/zip", zip.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Purchase_orders_and_outgoing_payments_over_http_with_tenant_isolation()
+    {
+        var (api, _) = await RegisterAsync();
+        var (other, _) = await RegisterAsync();
+
+        var client = await Ok<ClientDto>(await Post(api, "/api/clients", new UpsertClientRequest("Homeowner", null, null, null)));
+        var estimate = await Ok<EstimateDto>(await Post(api, "/api/estimates", new UpsertEstimateRequest(client.Id,
+            new DateOnly(2026, 4, 1), null, null, 0, [new LineItemInput("Deck", 1, 8000)])));
+        var vendor = await Ok<VendorDto>(await Post(api, "/api/vendors", new UpsertVendorRequest("Lumber Yard", null, null, null)));
+        var cogs = (await Ok<List<AccountDto>>(await api.GetAsync("/api/accounts"))).Single(a => a.Code == "5000");
+
+        var po = await Ok<PurchaseOrderDto>(await Post(api, "/api/purchase-orders", new UpsertPurchaseOrderRequest(
+            vendor.Id, estimate.Id, cogs.Id, new DateOnly(2026, 4, 2), null, null, 0, [new LineItemInput("Boards", 100, 25)])));
+        po = await Ok<PurchaseOrderDto>(await api.PostAsync($"/api/purchase-orders/{po.Id}/issue", null));
+        Assert.Equal(estimate.Number, po.EstimateNumber);
+
+        var payment = await Ok<PaymentDto>(await Post(api, "/api/payments", new RecordPaymentRequest(
+            null, new DateOnly(2026, 4, 3), 2500, PaymentMethod.BankTransfer, "ACH-1", null, PaymentDirection.Outgoing, po.Id)));
+        Assert.Equal(PaymentDirection.Outgoing, payment.Direction);
+        Assert.Contains("\"Outgoing\"", await api.GetStringAsync("/api/payments?direction=Outgoing"));
+
+        var deposit = await Ok<PaymentDto>(await Post(api, "/api/payments", new RecordPaymentRequest(
+            null, new DateOnly(2026, 4, 3), 1000, PaymentMethod.Check, null, null, ClientId: client.Id)));
+        var invoice = await Ok<InvoiceDto>(await Post(api, "/api/invoices", new UpsertInvoiceRequest(client.Id,
+            new DateOnly(2026, 4, 10), new DateOnly(2026, 5, 10), null, 0, [new LineItemInput("Deck", 1, 8000)], estimate.Id)));
+        await Ok<InvoiceDto>(await api.PostAsync($"/api/invoices/{invoice.Id}/issue", null));
+        var linked = await Ok<PaymentDto>(await Post(api, $"/api/payments/{deposit.Id}/link", new LinkPaymentRequest(invoice.Id, null)));
+        Assert.Equal(invoice.Id, linked.InvoiceId);
+        Assert.True((await Ok<TrialBalanceDto>(await api.GetAsync("/api/ledger/trial-balance"))).IsBalanced);
+
+        // The other tenant can't see or touch any of it.
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/purchase-orders/{po.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/vendors/{vendor.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsync($"/api/purchase-orders/{po.Id}/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(other, $"/api/payments/{payment.Id}/link", new LinkPaymentRequest(null, po.Id))).StatusCode);
+        Assert.DoesNotContain("Lumber Yard", await other.GetStringAsync("/api/exports/vendors"));
+        Assert.Equal("[]", await other.GetStringAsync("/api/purchase-orders"));
+    }
+
+    private static string CreateToken(Guid userId, Guid tenantId, string key)
+    {
+        var token = new JwtSecurityToken("MultiLedger", "MultiLedger",
+            [new Claim("sub", userId.ToString()), new Claim("tenant_id", tenantId.ToString()), new Claim("role", "Admin")],
+            DateTime.UtcNow, DateTime.UtcNow.AddHours(1),
+            new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}

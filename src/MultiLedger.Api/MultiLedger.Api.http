@@ -1,0 +1,39 @@
+### Use with the VS Code "REST Client" extension. Start the API first (F5 or `dotnet run`).
+@host = http://localhost:5170
+
+### Register a new organization (tenant)
+# @name register
+POST {{host}}/api/auth/register
+Content-Type: application/json
+
+{
+  "organizationName": "Demo Company",
+  "slug": "demo-co",
+  "adminEmail": "owner@demo.test",
+  "adminName": "Demo Owner",
+  "password": "DemoPassword1"
+}
+
+### Sign in
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "tenantSlug": "demo-co", "email": "owner@demo.test", "password": "DemoPassword1" }
+
+@token = {{login.response.body.token}}
+
+### Create a client
+POST {{host}}/api/clients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Globex", "email": "ap@globex.test" }
+
+### Trial balance
+GET {{host}}/api/ledger/trial-balance
+Authorization: Bearer {{token}}
+
+### Download all data (ZIP)
+GET {{host}}/api/exports/all
+Authorization: Bearer {{token}}

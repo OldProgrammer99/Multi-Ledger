@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MultiLedger.Domain</RootNamespace>
+  </PropertyGroup>
+</Project>

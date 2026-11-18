@@ -1,0 +1,35 @@
+{
+    "name":  "multiledger-client",
+    "private":  true,
+    "version":  "1.0.0",
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite",
+                    "build":  "tsc --noEmit -p . \u0026\u0026 vite build",
+                    "preview":  "vite preview",
+                    "typecheck":  "tsc --noEmit -p .",
+                    "test":  "vitest run",
+                    "test:watch":  "vitest"
+                },
+    "dependencies":  {
+                         "react":  "^19.3.1",
+                         "react-dom":  "^19.3.1",
+                         "react-router-dom":  "^7.18.5"
+                     },
+    "devDependencies":  {
+                            "@testing-library/dom":  "^10.4.2",
+                            "@testing-library/jest-dom":  "^7.0.1",
+                            "@testing-library/react":  "^16.3.3",
+                            "@testing-library/user-event":  "^14.6.12",
+                            "@types/react":  "^19.3.0",
+                            "@types/react-dom":  "^19.3.0",
+                            "@vitejs/plugin-react":  "^6.3.0",
+                            "jsdom":  "^31.0.1",
+                            "typescript":  "^7.0.2",
+                            "vite":  "^8.3.8",
+                            "vitest":  "^5.1.1"
+                        },
+    "engines":  {
+                    "node":  "\u003e=20"
+                }
+}

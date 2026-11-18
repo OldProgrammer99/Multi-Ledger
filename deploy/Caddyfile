@@ -1,0 +1,24 @@
+# Caddy reverse proxy for MultiLedger. Used by docker-compose.caddy.yml.
+# Caddy gets and renews a Let's Encrypt certificate for SITE_DOMAIN automatically, and
+# redirects HTTP to HTTPS. SITE_DOMAIN and ACME_EMAIL come from .env.
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_DOMAIN} {
+	# Optional: allow only your testers' IP addresses. Uncomment and list their IPs/CIDRs.
+	# (Don't use Caddy basic_auth here: it uses the Authorization header, which the app needs
+	# for its JWT bearer tokens.)
+	# @notTesters not remote_ip 203.0.113.10 198.51.100.0/24
+	# respond @notTesters "Forbidden" 403
+
+	encode zstd gzip
+
+	reverse_proxy multiledger:8080
+
+	log {
+		output stdout
+		format console
+	}
+}
