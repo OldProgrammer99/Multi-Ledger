@@ -267,6 +267,35 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Payroll_runs_over_http_and_is_hidden_from_viewers()
+    {
+        var (admin, reg) = await RegisterAsync();
+        var employee = await Ok<EmployeeDto>(await Post(admin, "/api/employees",
+            new UpsertEmployeeRequest("Pat Foreman", null, "Foreman", 40m, 65m, new DateOnly(2025, 1, 1))));
+        var monday = new DateOnly(2026, 3, 2);
+        var card = await Ok<TimecardDto>(await Post(admin, "/api/timecards", new UpsertTimecardRequest(employee.Id, monday, 8, false, null, "Shop")));
+        Assert.Equal(320m, card.Cost);
+        var listed = await Ok<List<TimecardDto>>(await admin.GetAsync($"/api/timecards?from={monday:yyyy-MM-dd}&to={monday.AddDays(6):yyyy-MM-dd}"));
+        Assert.Single(listed);
+
+        var period = new PayrollPeriodRequest(monday, monday.AddDays(13), monday.AddDays(18));
+        Assert.Equal(320m, (await Ok<PayrollPreviewDto>(await Post(admin, "/api/payroll/preview", period))).GrossPay);
+        var run = await Ok<PayrollRunDto>(await Post(admin, "/api/payroll/runs", period));
+        Assert.Equal((320m, 0m, 320m), (run.GrossPay, run.DirectLabor, run.IndirectWages));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(admin, "/api/payroll/runs", period)).StatusCode); // already paid
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync($"/api/timecards/{card.Id}")).StatusCode); // paid time is locked
+        var hours = await Ok<HoursSummaryDto>(await admin.GetAsync($"/api/payroll/hours?from={monday:yyyy-MM-dd}&to={monday.AddDays(13):yyyy-MM-dd}"));
+        Assert.Equal(8m, hours.TotalHours);
+
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("viewer@payroll.test", "Viewer", Password, UserRole.Viewer)));
+        var viewer = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(viewer, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, "viewer@payroll.test", Password)));
+        viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+        foreach (var url in new[] { "/api/employees", "/api/timecards", "/api/payroll/runs", $"/api/payroll/hours?from={monday:yyyy-MM-dd}&to={monday:yyyy-MM-dd}" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
     public async Task Role_changes_and_deactivation_take_effect_immediately()
     {
         var (admin, reg) = await RegisterAsync();

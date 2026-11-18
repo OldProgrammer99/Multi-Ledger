@@ -69,6 +69,13 @@ var app = builder.Build();
 app.Services.GetRequiredService<IOptions<JwtOptions>>().Value.GetKey();
 await app.Services.InitializeDatabaseAsync();
 
+// Maintenance command instead of the web server: seed-sample-data --org <organization-id> [--months 48] [--seed N]
+if (args is ["seed-sample-data", ..])
+{
+    Environment.ExitCode = await SampleDataCommand.RunAsync(app.Services, args[1..]);
+    return;
+}
+
 app.UseExceptionHandler();
 app.UseSecurityHeaders();
 if (!app.Environment.IsDevelopment())

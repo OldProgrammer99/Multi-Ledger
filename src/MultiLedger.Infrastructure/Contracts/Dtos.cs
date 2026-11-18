@@ -102,3 +102,37 @@ public record DashboardDto(decimal CashBalance, decimal AccountsReceivable, deci
 
 // ---------- Exports ----------
 public record ExportFile(string FileName, string ContentType, byte[] Content);
+
+// ---------- Payroll ----------
+public record EmployeeDto(Guid Id, string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive);
+public record UpsertEmployeeRequest(string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive = true);
+
+public record TimecardDto(
+    Guid Id, Guid EmployeeId, string EmployeeName, DateOnly Date, decimal Hours, bool Billable,
+    Guid? EstimateId, int? EstimateNumber, string? ClientName, string? Description,
+    decimal HourlyRate, decimal Cost, Guid? PayrollRunId);
+/// <param name="EstimateId">The job (an accepted or converted estimate). Required for billable time.</param>
+public record UpsertTimecardRequest(Guid EmployeeId, DateOnly Date, decimal Hours, bool Billable, Guid? EstimateId, string? Description);
+
+public record PayrollPeriodRequest(DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate);
+public record PayrollLineDto(Guid EmployeeId, string EmployeeName, decimal Hours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay);
+public record PayrollPreviewDto(
+    DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate, IReadOnlyList<PayrollLineDto> Lines,
+    decimal TotalHours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay);
+public record PayrollRunDto(
+    Guid Id, int Number, DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate,
+    decimal TotalHours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay,
+    Guid JournalEntryId, IReadOnlyList<PayrollLineDto> Lines);
+
+/// <param name="Utilization">Billable hours ÷ total hours (0–1).</param>
+/// <param name="BillableValue">Billable hours × each employee's bill rate.</param>
+public record HoursSummaryRowDto(
+    Guid EmployeeId, string EmployeeName, string Title, decimal TotalHours, decimal BillableHours, decimal NonBillableHours,
+    decimal Utilization, decimal LaborCost, decimal BillableValue);
+public record HoursSummaryDto(DateOnly From, DateOnly To, IReadOnlyList<HoursSummaryRowDto> Rows,
+    decimal TotalHours, decimal BillableHours, decimal Utilization, decimal LaborCost, decimal BillableValue);
+
+/// <summary>Profitability of one job: the estimate price against purchase orders (materials) and billable labor.</summary>
+public record JobCostDto(
+    Guid EstimateId, int EstimateNumber, string ClientName, DateOnly IssueDate, string Status,
+    decimal Price, decimal Materials, decimal LaborHours, decimal Labor, decimal Profit, decimal Margin, bool Invoiced);

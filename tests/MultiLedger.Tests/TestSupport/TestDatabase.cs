@@ -41,8 +41,9 @@ public sealed class TestDatabase : IDisposable
 
     public DateOnly Today => DateOnly.FromDateTime(Clock.Now.UtcDateTime);
 
-    public AppDbContext NewContext(ITenantContext tenant) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options, tenant);
+    public AppDbContext NewContext(ITenantContext tenant) => new(DbOptions, tenant);
+
+    public DbContextOptions<AppDbContext> DbOptions => new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
 
     public ITokenService Tokens => new JwtTokenService(
         Options.Create(new JwtOptions { SigningKey = "unit-test-signing-key-0123456789abcdefghij" }), Clock);
@@ -93,6 +94,9 @@ public sealed class TenantSession : IDisposable
         Ledger = new LedgerService(db, database.Clock);
         Exports = new ExportService(db, Ledger, context, database.Clock);
         BalanceSheets = new BalanceSheetService(db, context, database.Clock);
+        Employees = new EmployeeService(db);
+        Timecards = new TimecardService(db);
+        Payroll = new PayrollService(db, Journal);
         Users = new UserService(db, context, database.Hasher);
         Vendors = new VendorService(db);
         PurchaseOrders = new PurchaseOrderService(db);
@@ -129,6 +133,9 @@ public sealed class TenantSession : IDisposable
     public LedgerService Ledger { get; }
     public ExportService Exports { get; }
     public BalanceSheetService BalanceSheets { get; }
+    public EmployeeService Employees { get; }
+    public TimecardService Timecards { get; }
+    public PayrollService Payroll { get; }
     public UserService Users { get; }
 
     public Task<ClientDto> AddClientAsync(string name = "Acme Corp") =>

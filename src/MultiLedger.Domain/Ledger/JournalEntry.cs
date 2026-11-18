@@ -13,7 +13,8 @@ public enum JournalSource
     Manual = 1,
     Invoice = 2,
     Payment = 3,
-    Reversal = 4
+    Reversal = 4,
+    Payroll = 5
 }
 
 /// <summary>A general-journal entry. Once posted it is immutable; corrections are made by reversal.</summary>

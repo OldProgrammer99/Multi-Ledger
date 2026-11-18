@@ -85,10 +85,16 @@ Shared database, shared schema, with a `TenantId` on every tenant-owned row. Iso
 - **General journal:** balanced manual entries, saved as drafts and then posted. Posted entries are immutable; corrections are made by reversal.
 - **General ledger:** per-account detail with opening and running balances, a trial balance as of any date, and a dashboard.
 - **Exports:** CSV per dataset or a ZIP of everything (with a manifest). Values are protected against spreadsheet formula injection.
+- **Payroll:**
+  - Hourly employees each have a pay rate (cost) and a bill rate (value of a billable hour).
+  - Timecards record hours per employee per day. Billable time is charged to a job (an accepted estimate). Each timecard keeps the pay rate in effect when it was entered.
+  - A payroll run pays gross wages for all unpaid time through the end of its period, so late entries are paid in the next run. It posts Dr 5100 Direct Labor (billable) / Dr 6100 Wages Expense (non-billable) / Cr Cash. Paid time is locked.
+  - The Payroll page also shows billable hours and utilization per employee, and job costs: price against purchase orders and labor.
+  - Payroll is visible to admins and accountants only.
 - **Roles:**
   - Admin: everything, including users. Limited to 100 users per tenant; the last active admin is protected.
-  - Accountant: read/write and exports.
-  - Viewer: read-only.
+  - Accountant: read/write, exports and payroll.
+  - Viewer: read-only (no payroll).
 
 ## Testing
 
@@ -158,6 +164,20 @@ gunzip -c /var/backups/multiledger/multiledger-<timestamp>.db.gz > /tmp/restore.
 docker run --rm --volumes-from "$(docker compose ps -aq multiledger)" -v /tmp/restore.db:/restore.db:ro alpine:3 sh -c \
   'cd /app/App_Data && rm -f multiledger.db-wal multiledger.db-shm && cp /restore.db multiledger.db && chown "$(stat -c %u:%g .)" multiledger.db'
 docker compose start multiledger && rm /tmp/restore.db
+```
+
+**Sample data** for demos and testing. This fills an organization that has no clients, vendors, employees or transactions yet with history for a small remodeling contractor:
+- 36 clients, 4 vendors and 6 hourly employees
+- 5–10 estimates a month, 75% accepted
+- purchase orders for materials (10–30% of each job's price) and crew time (labor 50–60%), so jobs average about 30% profit
+- invoices, customer and vendor payments, and biweekly payroll
+
+It runs through the app's own services on a simulated clock, so the books balance and numbering is sequential. The same seed gives the same data. Back up first:
+```bash
+cd /opt/multiledger && bash scripts/backup.sh
+docker compose stop multiledger
+docker compose run --rm --no-deps multiledger seed-sample-data --org <organization-id> [--months 48] [--seed 20261118]
+docker compose start multiledger
 ```
 
 ### Configuration reference

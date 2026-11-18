@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using MultiLedger.Domain.Common;
 using MultiLedger.Domain.Ledger;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Domain.Purchasing;
 using MultiLedger.Domain.Sales;
 using MultiLedger.Domain.Tenancy;
@@ -37,6 +38,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Vendor> Vendors => Set<Vendor>();
     public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<Employee> Employees => Set<Employee>();
+    public DbSet<Timecard> Timecards => Set<Timecard>();
+    public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -152,6 +156,34 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.HasOne(x => x.Vendor).WithMany().HasForeignKey(x => x.VendorId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.OffsetAccount).WithMany().HasForeignKey(x => x.OffsetAccountId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.IsLinked);
+        });
+
+        b.Entity<Employee>(e =>
+        {
+            e.HasIndex(x => new { x.TenantId, x.Name });
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(256);
+        });
+
+        b.Entity<Timecard>(e =>
+        {
+            e.HasIndex(x => new { x.TenantId, x.Date });
+            e.HasIndex(x => new { x.TenantId, x.EmployeeId, x.Date });
+            e.HasIndex(x => new { x.TenantId, x.EstimateId });
+            e.HasIndex(x => new { x.TenantId, x.PayrollRunId });
+            e.Property(x => x.Description).HasMaxLength(200);
+            e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Estimate).WithMany().HasForeignKey(x => x.EstimateId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<PayrollRun>().WithMany().HasForeignKey(x => x.PayrollRunId).OnDelete(DeleteBehavior.Restrict);
+            e.Ignore(x => x.IsPaid);
+            e.Ignore(x => x.Cost);
+        });
+
+        b.Entity<PayrollRun>(e =>
+        {
+            e.HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.PeriodStart });
         });
 
         // Apply tenant isolation to every tenant-owned entity type.

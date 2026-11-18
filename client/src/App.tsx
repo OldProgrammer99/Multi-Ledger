@@ -14,6 +14,7 @@ import AccountsPage from './pages/AccountsPage';
 import UsersPage from './pages/UsersPage';
 import ExportsPage from './pages/ExportsPage';
 import SettingsPage from './pages/SettingsPage';
+import PayrollPage from './pages/PayrollPage';
 
 function RequireAuth() {
   const { session } = useAuth();
@@ -30,6 +31,7 @@ function Layout() {
     ['/vendors', 'Vendors', true],
     ['/purchase-orders', 'Purchase Orders', true],
     ['/payments', 'Payments', true],
+    ['/payroll', 'Payroll', canWrite],
     ['/journal', 'General Journal', true],
     ['/ledger', 'General Ledger', true],
     ['/accounts', 'Chart of Accounts', true],
@@ -75,6 +77,7 @@ export default function App() {
         <Route path="invoices" element={<InvoicesPage />} />
         <Route path="purchase-orders" element={<PurchaseOrdersPage />} />
         <Route path="payments" element={<PaymentsPage />} />
+        <Route path="payroll" element={<PayrollPage />} />
         <Route path="journal" element={<JournalPage />} />
         <Route path="ledger" element={<LedgerPage />} />
         <Route path="accounts" element={<AccountsPage />} />

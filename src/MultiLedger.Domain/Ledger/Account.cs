@@ -20,7 +20,11 @@ public enum SystemAccountTag
     SalesRevenue = 3,
     SalesTaxPayable = 4,
     /// <summary>Default credit account for incoming payments not (yet) linked to an invoice.</summary>
-    CustomerDeposits = 5
+    CustomerDeposits = 5,
+    /// <summary>Payroll cost of billable (job) time: part of cost of goods sold.</summary>
+    DirectLabor = 6,
+    /// <summary>Payroll cost of non-billable time (shop, travel, estimating).</summary>
+    WagesExpense = 7
 }
 
 public class Account : TenantEntity
@@ -54,6 +58,8 @@ public static class DefaultChartOfAccounts
         new() { Code = "3900", Name = "Retained Earnings", Type = AccountType.Equity },
         new() { Code = "4000", Name = "Sales Revenue", Type = AccountType.Revenue, SystemTag = SystemAccountTag.SalesRevenue },
         new() { Code = "5000", Name = "Cost of Goods Sold", Type = AccountType.Expense },
+        new() { Code = "5100", Name = "Direct Labor", Type = AccountType.Expense, SystemTag = SystemAccountTag.DirectLabor },
         new() { Code = "6000", Name = "Operating Expenses", Type = AccountType.Expense },
+        new() { Code = "6100", Name = "Wages Expense", Type = AccountType.Expense, SystemTag = SystemAccountTag.WagesExpense },
     ];
 }

@@ -1,0 +1,125 @@
+using Microsoft.EntityFrameworkCore;
+using MultiLedger.Domain.Common;
+using MultiLedger.Domain.Payroll;
+using MultiLedger.Domain.Purchasing;
+using MultiLedger.Domain.Sales;
+using MultiLedger.Infrastructure.SampleData;
+using MultiLedger.Tests.TestSupport;
+
+namespace MultiLedger.Tests.Unit;
+
+/// <summary>Generates 12 months of sample data (ending 2026-06-15) once for all <see cref="SampleDataTests"/>.</summary>
+public sealed class SampleDataFixture : IAsyncLifetime, IDisposable
+{
+    public TestDatabase Db { get; } = new();
+    public SampleDataSummary Summary { get; private set; } = null!;
+    public Guid TenantId { get; private set; }
+
+    public async Task InitializeAsync()
+    {
+        using var session = await Db.CreateTenantAsync("demo");
+        TenantId = session.TenantId;
+        Summary = await new SampleDataGenerator(Db.DbOptions, Db.Clock).GenerateAsync(new SampleDataOptions("demo", Months: 12, Seed: 42));
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+    public void Dispose() => Db.Dispose();
+}
+
+/// <summary>The sample data must match the requested business model, checked from several angles.</summary>
+public sealed class SampleDataTests(SampleDataFixture fixture) : IClassFixture<SampleDataFixture>, IDisposable
+{
+    private readonly TestDatabase _db = fixture.Db;
+    private readonly TenantSession _t = fixture.Db.Session(fixture.TenantId);
+    private readonly SampleDataSummary _summary = fixture.Summary;
+
+    public void Dispose() => _t.Dispose();
+
+    [Fact]
+    public async Task Creates_four_vendors_six_employees_and_clients()
+    {
+        Assert.Equal(4, await _t.Db.Vendors.CountAsync());
+        Assert.Equal(6, await _t.Db.Employees.CountAsync());
+        Assert.Equal(36, await _t.Db.Clients.CountAsync());
+        Assert.All(await _t.Db.Vendors.ToListAsync(), v => Assert.EndsWith(".example.com", v.Email));
+    }
+
+    [Fact]
+    public async Task Creates_five_to_ten_estimates_each_full_month_and_accepts_about_75_percent()
+    {
+        var dates = await _t.Db.Estimates.Select(e => e.IssueDate).ToListAsync();
+        var thisMonth = (_db.Today.Year, _db.Today.Month);
+        var perMonth = dates.GroupBy(d => (d.Year, d.Month)).Where(g => g.Key != thisMonth).Select(g => g.Count()).ToList();
+        Assert.Equal(11, perMonth.Count);
+        Assert.All(perMonth, n => Assert.InRange(n, 5, 10));
+
+        var statuses = await _t.Db.Estimates.Select(e => e.Status).ToListAsync();
+        var accepted = statuses.Count(s => s is EstimateStatus.Accepted or EstimateStatus.Converted);
+        var decided = accepted + statuses.Count(s => s == EstimateStatus.Rejected);
+        Assert.InRange((double)accepted / decided, 0.70, 0.80);
+    }
+
+    [Fact]
+    public async Task Every_completed_job_meets_the_cost_model()
+    {
+        var jobs = (await _t.Payroll.JobCostsAsync(_summary.From, _summary.To)).Where(j => j.Invoiced).ToList();
+        Assert.True(jobs.Count > 40);
+        Assert.All(jobs, j =>
+        {
+            Assert.InRange(j.Materials / j.Price, 0.10m, 0.30m);  // purchase orders for goods
+            Assert.InRange(j.Labor / j.Price, 0.50m, 0.60m);      // employee hours
+            Assert.InRange(j.Margin, 0.20m, 0.40m);
+        });
+        Assert.InRange(jobs.Average(j => j.Margin), 0.28m, 0.32m); // 30% net profit target
+    }
+
+    [Fact]
+    public async Task Accepted_jobs_have_purchase_orders_and_invoices_linked_to_their_estimate()
+    {
+        var converted = await _t.Db.Estimates.Where(e => e.Status == EstimateStatus.Converted).Select(e => e.Id).ToListAsync();
+        var invoiced = await _t.Db.Invoices.Where(i => i.EstimateId != null).Select(i => i.EstimateId!.Value).ToListAsync();
+        Assert.Equal(converted.Order(), invoiced.Order());
+        var poJobs = await _t.Db.PurchaseOrders.Where(p => p.Status != PurchaseOrderStatus.Cancelled).Select(p => p.EstimateId).Distinct().ToListAsync();
+        Assert.All(converted, id => Assert.Contains(id, poJobs));
+        Assert.DoesNotContain(null, poJobs);
+    }
+
+    [Fact]
+    public async Task Crew_time_is_realistic_and_paid_through_payroll()
+    {
+        var cards = await _t.Db.Timecards.ToListAsync();
+        Assert.All(cards.GroupBy(c => (c.EmployeeId, c.Date)), day => Assert.Equal(8m, day.Sum(c => c.Hours)));
+        Assert.DoesNotContain(cards, c => c.Date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
+        Assert.All(cards.Where(c => c.Billable), c => Assert.NotNull(c.EstimateId));
+
+        var runs = await _t.Db.PayrollRuns.OrderBy(r => r.PeriodStart).ToListAsync();
+        Assert.InRange(runs.Count, 24, 27); // biweekly
+        Assert.All(runs.Zip(runs.Skip(1)), p => Assert.Equal(p.First.PeriodEnd.AddDays(1), p.Second.PeriodStart));
+        Assert.DoesNotContain(cards, c => c.PayrollRunId == null && c.Date <= runs[^1].PeriodEnd);
+        Assert.Equal(runs.Sum(r => r.GrossPay), cards.Where(c => c.PayrollRunId != null).Sum(c => c.Cost));
+    }
+
+    [Fact]
+    public async Task Books_balance_and_cash_never_goes_negative()
+    {
+        var tb = await _t.Ledger.GetTrialBalanceAsync(null);
+        Assert.True(tb.IsBalanced);
+        Assert.True(_summary.LowestCash > 0);
+        var bs = await _t.BalanceSheets.BuildAsync(_db.Today.Year - 1, _db.Today.Year);
+        Assert.Equal(0, bs.CriticalCount);
+    }
+
+    [Fact]
+    public async Task Refuses_to_add_sample_data_twice() =>
+        await Assert.ThrowsAsync<DomainException>(() =>
+            new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions("demo", Months: 1)));
+
+    [Fact]
+    public async Task Is_repeatable_for_the_same_seed()
+    {
+        using var other = await _db.CreateTenantAsync($"demo-{Guid.NewGuid():N}"[..20]);
+        var slug = await other.Db.Tenants.Where(t => t.Id == other.TenantId).Select(t => t.Slug).SingleAsync();
+        var again = await new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions(slug, Months: 12, Seed: 42));
+        Assert.Equal(_summary with { Organization = again.Organization }, again);
+    }
+}

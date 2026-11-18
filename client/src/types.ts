@@ -73,3 +73,26 @@ export interface DashboardDto {
   openInvoices: number; overdueInvoices: number; openEstimates: number; activeClients: number;
   openPurchaseOrders: number; purchaseOrderCommitments: number;
 }
+
+// ---------- Payroll ----------
+export interface EmployeeDto { id: string; name: string; email: string | null; title: string; hourlyRate: number; billRate: number; hireDate: string; isActive: boolean }
+export interface TimecardDto {
+  id: string; employeeId: string; employeeName: string; date: string; hours: number; billable: boolean;
+  estimateId: string | null; estimateNumber: number | null; clientName: string | null; description: string | null;
+  hourlyRate: number; cost: number; payrollRunId: string | null;
+}
+export interface PayrollLineDto { employeeId: string; employeeName: string; hours: number; billableHours: number; directLabor: number; indirectWages: number; grossPay: number }
+export interface PayrollPreviewDto {
+  periodStart: string; periodEnd: string; payDate: string; lines: PayrollLineDto[];
+  totalHours: number; billableHours: number; directLabor: number; indirectWages: number; grossPay: number;
+}
+export interface PayrollRunDto extends PayrollPreviewDto { id: string; number: number; journalEntryId: string }
+export interface HoursSummaryRowDto {
+  employeeId: string; employeeName: string; title: string; totalHours: number; billableHours: number; nonBillableHours: number;
+  utilization: number; laborCost: number; billableValue: number;
+}
+export interface HoursSummaryDto { from: string; to: string; rows: HoursSummaryRowDto[]; totalHours: number; billableHours: number; utilization: number; laborCost: number; billableValue: number }
+export interface JobCostDto {
+  estimateId: string; estimateNumber: number; clientName: string; issueDate: string; status: string;
+  price: number; materials: number; laborHours: number; labor: number; profit: number; margin: number; invoiced: boolean;
+}

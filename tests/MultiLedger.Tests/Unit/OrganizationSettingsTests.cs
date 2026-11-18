@@ -90,7 +90,10 @@ public sealed class SchemaUpgradeTests : IDisposable
             .BuildServiceProvider();
     }
 
-    /// <summary>Creates a database as the previous release would have: no CheckPaperColor column, one organization.</summary>
+    /// <summary>
+    /// Creates a database like the one on the live server before these upgrades: no CheckPaperColor column,
+    /// no payroll tables, and one organization with a user.
+    /// </summary>
     private async Task<Guid> CreatePreviousReleaseDatabaseAsync()
     {
         await using var sp = Services();
@@ -100,12 +103,17 @@ public sealed class SchemaUpgradeTests : IDisposable
         var tenant = new Tenant { Name = "Existing Org", Slug = "existing" };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().SetTenant(tenant.Id);
+        db.Users.Add(new User { TenantId = tenant.Id, Email = "owner@existing.test", DisplayName = "Owner", PasswordHash = "x" });
+        await db.SaveChangesAsync();
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tenants\" DROP COLUMN \"CheckPaperColor\"");
+        foreach (var table in new[] { "Timecards", "PayrollRuns", "Employees" })
+            await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{table}\"");
         return tenant.Id;
     }
 
     [Fact]
-    public async Task Startup_adds_the_missing_column_and_keeps_existing_organizations()
+    public async Task Startup_adds_missing_columns_and_tables_and_keeps_existing_data()
     {
         var tenantId = await CreatePreviousReleaseDatabaseAsync();
 
@@ -117,6 +125,41 @@ public sealed class SchemaUpgradeTests : IDisposable
         tenantContext.SetTenant(tenantId);
         var settings = await scope.ServiceProvider.GetRequiredService<OrganizationService>().GetSettingsAsync();
         Assert.Equal(new OrganizationSettingsDto("Existing Org", "existing", CheckPaperColor.Blue), settings);
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.CountAsync());
+
+        // The new payroll tables work, including their foreign keys and indexes.
+        var employee = await scope.ServiceProvider.GetRequiredService<EmployeeService>()
+            .CreateAsync(new UpsertEmployeeRequest("Pat", null, "Foreman", 40, 65, new DateOnly(2026, 1, 1)));
+        var card = await scope.ServiceProvider.GetRequiredService<TimecardService>()
+            .CreateAsync(new UpsertTimecardRequest(employee.Id, new DateOnly(2026, 2, 2), 8, false, null, "Shop"));
+        Assert.Equal(320m, card.Cost);
+    }
+
+    [Fact]
+    public void Finds_create_statements_in_a_sql_server_script()
+    {
+        const string script = """
+            CREATE TABLE [Employees] (
+                [Id] uniqueidentifier NOT NULL,
+                CONSTRAINT [PK_Employees] PRIMARY KEY ([Id])
+            );
+            GO
+
+            CREATE TABLE [Invoices] ([Id] uniqueidentifier NOT NULL);
+            GO
+
+            CREATE INDEX [IX_Employees_TenantId] ON [Employees] ([TenantId]);
+            GO
+
+            CREATE UNIQUE INDEX [IX_Invoices_Number] ON [Invoices] ([Number]) WHERE [Number] IS NOT NULL;
+            GO
+            """;
+
+        var statements = SchemaUpgrades.CreateStatementsFor(script, ["Employees"]).ToList();
+
+        Assert.Equal(2, statements.Count);
+        Assert.StartsWith("CREATE TABLE [Employees]", statements[0]);
+        Assert.StartsWith("CREATE INDEX [IX_Employees_TenantId] ON [Employees]", statements[1]);
     }
 
     [Fact]
@@ -127,7 +170,7 @@ public sealed class SchemaUpgradeTests : IDisposable
         using var scope = sp.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        Assert.Equal(["Tenants.CheckPaperColor"], await SchemaUpgrades.ApplyAsync(db));
+        Assert.Equal(["Tenants.CheckPaperColor", "Employees", "PayrollRuns", "Timecards"], await SchemaUpgrades.ApplyAsync(db));
         Assert.Empty(await SchemaUpgrades.ApplyAsync(db));
     }
 }
