@@ -37,7 +37,7 @@ if (-not $SkipBackend) {
 
 if (-not $SkipFrontend) {
     Write-Step 'Frontend tests (Vitest)'
-    Assert-Command npm 'Install Node.js 20+: winget install OpenJS.NodeJS.LTS'
+    Assert-Command npm 'Install Node.js 26+: winget install OpenJS.NodeJS.LTS'
     Push-Location (Join-Path $RepoRoot 'client')
     try {
         if (-not (Test-Path node_modules)) { npm ci --no-fund --no-audit; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' } }

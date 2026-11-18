@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/common.ps1"
 
 Assert-Command dotnet 'Install the .NET 10 SDK.'
-Assert-Command npm 'Install Node.js 20+.'
+Assert-Command npm 'Install Node.js 26+.'
 
 Write-Step 'Building React client'
 Push-Location (Join-Path $RepoRoot 'client')

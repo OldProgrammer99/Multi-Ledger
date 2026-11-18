@@ -2,7 +2,8 @@
 # Multi-stage build. The image is only produced if every backend and frontend test passes.
 
 # ---- 1. Client: install, typecheck, test, build ----
-FROM node:22-alpine AS client
+# Keep the Node major version in step with .github/workflows/ci.yml and client/package.json "engines".
+FROM node:26-alpine AS client
 WORKDIR /src/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci --no-fund --no-audit

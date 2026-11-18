@@ -8,7 +8,7 @@ general ledger / trial balance and data exports.
 
 ## Quick start (VS Code)
 
-Prerequisites: .NET 10 SDK, Node.js 20+.
+Prerequisites: .NET 10 SDK, Node.js 26+.
 
 ```powershell
 cd client; npm ci; cd ..
