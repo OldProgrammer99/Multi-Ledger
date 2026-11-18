@@ -1,10 +1,11 @@
 # Caddy reverse proxy for MultiLedger. Used by docker-compose.caddy.yml.
 # Caddy gets and renews a Let's Encrypt certificate for SITE_DOMAIN automatically, and
-# redirects HTTP to HTTPS. SITE_DOMAIN and ACME_EMAIL come from .env.
-
-{
-	email {$ACME_EMAIL}
-}
+# redirects HTTP to HTTPS. SITE_DOMAIN comes from .env.
+# No domain yet? Use <ip-with-dashes>.sslip.io, e.g. 203-0-113-10.sslip.io.
+# To get certificate expiry emails from Let's Encrypt, add a global block at the top:
+#   {
+#   	email you@example.com
+#   }
 
 {$SITE_DOMAIN} {
 	# Optional: allow only your testers' IP addresses. Uncomment and list their IPs/CIDRs.

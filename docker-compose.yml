@@ -2,7 +2,8 @@
 # (scripts/deploy.sh docker generates one). Terminate TLS in front of this container.
 services:
   multiledger:
-    image: multiledger:latest
+    # Set MULTILEDGER_IMAGE (e.g. ghcr.io/<owner>/multiledger:latest) to run a pre-built image.
+    image: ${MULTILEDGER_IMAGE:-multiledger:latest}
     build: .
     restart: unless-stopped
     ports:

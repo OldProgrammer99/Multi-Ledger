@@ -4,7 +4,7 @@
 #   docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build
 #
 # or put COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml in .env and use plain `docker compose`.
-# Requirements: SITE_DOMAIN and ACME_EMAIL in .env, a DNS A/AAAA record for SITE_DOMAIN pointing at
+# Requirements: SITE_DOMAIN in .env, a DNS A/AAAA record for SITE_DOMAIN pointing at
 # this server, and inbound TCP 80 + 443 (and UDP 443 for HTTP/3) open in the firewall.
 services:
   multiledger:
@@ -26,7 +26,6 @@ services:
       - "443:443/udp"
     environment:
       SITE_DOMAIN: "${SITE_DOMAIN:?Set SITE_DOMAIN in .env (e.g. ledger-test.example.com)}"
-      ACME_EMAIL: "${ACME_EMAIL:?Set ACME_EMAIL in .env (Let's Encrypt expiry notices)}"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data      # certificates and keys: keep this volume

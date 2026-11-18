@@ -126,8 +126,10 @@ certificates and is the only service exposed to the internet.
    ```
    JWT_SIGNING_KEY=<output of: openssl rand -base64 48>
    SITE_DOMAIN=ledger-test.example.com
-   ACME_EMAIL=you@example.com
    COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
+   # Optional: run the image built by GitHub Actions instead of building on the server
+   # (needs `docker login ghcr.io` with a read:packages token). Then use `docker compose pull && docker compose up -d`.
+   MULTILEDGER_IMAGE=ghcr.io/<owner>/multiledger:latest
    ```
 3. `docker compose up -d --build`. Tests run during the build, so a failing build leaves the running version in place.
 4. Check `https://ledger-test.example.com/health`. Use `docker compose logs -f caddy` if the certificate isn't issued.
