@@ -181,3 +181,15 @@ td input { min-width: 70px; }
 .form-section { font-size: 0.9rem; margin: 1rem 0 0.5rem; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
 .plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .warn-badge { background: #fffaeb; color: var(--warn); }
+
+/* Pay stubs */
+.stub-row > td { background: #f8fafc; }
+.pay-stubs .inline { margin-bottom: 0.75rem; }
+.pay-stub { background: #fff; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 0.9rem 1rem; }
+.pay-stub header { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+.pay-stub .net { text-align: right; display: flex; flex-direction: column; }
+.pay-stub .net strong { font-size: 1.5rem; color: var(--primary); }
+.pay-stub .stub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0.75rem 1.25rem; }
+.pay-stub table { width: 100%; }
+.pay-stub tr.total th { background: #f3f4f6; }
+.pay-stub .small { font-size: 0.8rem; margin-top: 0.6rem; }

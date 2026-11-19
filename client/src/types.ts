@@ -122,6 +122,14 @@ export interface W2Dto {
   stateCode: string | null; stateWages: number; stateWithholding: number; generatedUtc: string;
 }
 export interface W2BatchDto { taxYear: number; forms: W2Dto[]; warnings: string[] }
+export interface PayStubLineDto { label: string; hours: number | null; rate: number | null; current: number; yearToDate: number }
+export interface PayStubDto {
+  payrollRunId: string; runNumber: number; employeeId: string; employeeName: string; title: string; employeeAddress: string | null; ssnLast4: string | null;
+  employerName: string; employerAddress: string | null; employerEin: string | null;
+  periodStart: string; periodEnd: string; payDate: string; withholdingApplied: boolean; taxSettings: string[];
+  earnings: PayStubLineDto[]; deductions: PayStubLineDto[]; employerContributions: PayStubLineDto[];
+  gross: PayStubLineDto; federalTaxableWages: PayStubLineDto; totalDeductions: PayStubLineDto; netPay: PayStubLineDto;
+}
 export interface HoursSummaryRowDto {
   employeeId: string; employeeName: string; title: string; totalHours: number; billableHours: number; nonBillableHours: number;
   utilization: number; laborCost: number; billableValue: number;

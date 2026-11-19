@@ -118,6 +118,7 @@ Shared database, shared schema, with a `TenantId` on every tenant-owned row. Iso
     - Debits: 5100 Direct Labor and 6100 Wages Expense (gross pay), 6150 Payroll Tax Expense (employer FICA), 6160 401(k) Match Expense.
     - Credits: Cash (net pay), 2310 Federal Payroll Taxes Payable, 2320 State Withholding Payable, 2330 Other Payroll Taxes Payable, 2340 401(k) Contributions Payable.
     - To pay the liabilities, record outgoing payments charged to those accounts.
+  - **Pay stubs** for every employee in every payroll run (Payroll runs, then View): earnings by job and other time, each deduction and tax, employer-paid match and taxes, and taxable wages, each with this-period and year-to-date amounts. They are built from the stored run, so they always match what was posted. Download one employee's stub or the whole run as a PDF (one page per employee). Runs from before withholding show gross pay with nothing withheld.
   - **W-2s** are generated per tax year from the paychecks dated in that year and stored; regenerating replaces them. PDFs are substitute employee copies (B, C, 2) with the SSN truncated. Only the last four SSN digits are ever stored. Copy A must be filed with the SSA separately.
   - The Payroll page also shows billable hours and utilization per employee, and job costs: price against purchase orders and labor.
   - Payroll is visible to admins and accountants only. Payroll settings and W-2 generation are admin-only.

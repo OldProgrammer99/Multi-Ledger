@@ -347,6 +347,12 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var pdf = await admin.GetAsync("/api/payroll/w2/2025/pdf");
         Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
 
+        var stub = Assert.Single(await Ok<List<PayStubDto>>(await admin.GetAsync($"/api/payroll/runs/{run.Id}/stubs")));
+        Assert.Equal((320m, run.NetPay, 16m), (stub.Gross.Current, stub.NetPay.Current, stub.Deductions.Single(d => d.Label.StartsWith("401(k)")).Current));
+        var stubPdf = await admin.GetAsync($"/api/payroll/runs/{run.Id}/stubs/pdf?employeeId={employee.Id}");
+        Assert.Equal("application/pdf", stubPdf.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/api/payroll/runs/{Guid.NewGuid()}/stubs")).StatusCode);
+
         // Accountants can see payroll settings but not change them; viewers can't see payroll at all.
         await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("acct@w2.test", "Acct", Password, UserRole.Accountant)));
         await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("view@w2.test", "View", Password, UserRole.Viewer)));
@@ -362,8 +368,10 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await accountant.PutAsJsonAsync("/api/payroll/settings", new UpdatePayrollSettingsRequest(26, StateTaxMethod.None, 0, null, null, null, 0, 1, [0]), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Post(accountant, "/api/payroll/w2/2025", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await accountant.GetAsync("/api/payroll/w2/2025/pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await accountant.GetAsync($"/api/payroll/runs/{run.Id}/stubs/pdf")).StatusCode);
         var viewer = await As("view@w2.test");
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/payroll/w2/2025/pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"/api/payroll/runs/{run.Id}/stubs")).StatusCode);
     }
 
     [Fact]

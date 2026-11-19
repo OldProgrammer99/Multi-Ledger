@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent } from 'react';
 import { api, download } from '../api';
 import { useAuth } from '../auth';
 import NumberInput from '../components/NumberInput';
@@ -6,7 +6,7 @@ import { ErrorBanner, Field, Loading, Panel } from '../components/ui';
 import { addDaysIso, formatDate, formatMoney, todayIso } from '../format';
 import { useAction, useAsync } from '../hooks';
 import type {
-  DeferralType, EmployeeDto, EmployeeTaxProfile, FederalFilingStatus, OtherTaxDto, PayrollPreviewDto, PayrollRunDto,
+  DeferralType, EmployeeDto, EmployeeTaxProfile, FederalFilingStatus, OtherTaxDto, PayStubDto, PayStubLineDto, PayrollPreviewDto, PayrollRunDto,
   PayrollSettingsDto, StateFilingStatus, StateTaxMethod, W2BatchDto, W4Version,
 } from '../types';
 
@@ -33,12 +33,14 @@ export function PayrollRuns() {
   const p = period ?? { periodStart: defaultStart, periodEnd: addDaysIso(defaultStart, 13), payDate: addDaysIso(defaultStart, 18) };
   const [preview, setPreview] = useState<PayrollPreviewDto | null>(null);
   const [lastRun, setLastRun] = useState<PayrollRunDto | null>(null);
+  const [openRun, setOpenRun] = useState<string | null>(null);
   const action = useAction();
   const change = (next: typeof p) => { setPeriod(next); setPreview(null); };
 
   const doPreview = () => void action.run(async () => { setLastRun(null); setPreview(await api.post<PayrollPreviewDto>('/payroll/preview', p)); });
   const run = () => void action.run(async () => {
-    setLastRun(await api.post<PayrollRunDto>('/payroll/runs', p));
+    const posted = await api.post<PayrollRunDto>('/payroll/runs', p);
+    setLastRun(posted); setOpenRun(posted.id);
     setPreview(null); setPeriod(null); runs.reload();
   });
 
@@ -56,7 +58,12 @@ export function PayrollRuns() {
           <button className="secondary" onClick={doPreview} disabled={action.busy}>Preview</button>
         </div>
         <ErrorBanner message={action.error} />
-        {lastRun && <p role="status" className="muted">Payroll #{lastRun.number} posted: net pay {formatMoney(lastRun.netPay)}.</p>}
+        {lastRun && (
+          <p role="status" className="muted">
+            Payroll #{lastRun.number} posted: net pay {formatMoney(lastRun.netPay)}.{' '}
+            <button className="link" onClick={() => void action.run(() => download(`/payroll/runs/${lastRun.id}/stubs/pdf`))}>Download pay stubs (PDF)</button>
+          </p>
+        )}
         <Warnings items={lastRun?.warnings} title="Adjustments made in this payroll" />
         {preview && (
           <>
@@ -74,23 +81,109 @@ export function PayrollRuns() {
         <div className="table-wrap">
           <table>
             <thead><tr><th>#</th><th>Period</th><th>Paid</th><th className="num">Hours</th><th className="num">Gross</th><th className="num">401(k)</th>
-              <th className="num">Employee taxes</th><th className="num">Net pay</th><th className="num">Employer taxes</th><th className="num">Match</th></tr></thead>
+              <th className="num">Employee taxes</th><th className="num">Net pay</th><th className="num">Employer taxes</th><th className="num">Match</th><th>Pay stubs</th></tr></thead>
             <tbody>
               {runs.data?.map((r) => (
-                <tr key={r.id}>
+                <Fragment key={r.id}>
+                <tr>
                   <td>{r.number}</td>
                   <td>{formatDate(r.periodStart)} – {formatDate(r.periodEnd)}{!r.withholdingApplied && <span className="badge" title="Paid before withholding existed">gross only</span>}</td>
                   <td>{formatDate(r.payDate)}</td><td className="num">{hours(r.totalHours)}</td><td className="num">{formatMoney(r.grossPay)}</td>
                   <td className="num">{formatMoney(r.retirement)}</td><td className="num">{formatMoney(r.employeeTaxes)}</td><td className="num">{formatMoney(r.netPay)}</td>
                   <td className="num">{formatMoney(r.employerTaxes)}</td><td className="num">{formatMoney(r.employerMatch)}</td>
+                  <td>
+                    <button className="link" aria-expanded={openRun === r.id} aria-label={`Pay stubs for payroll ${r.number}`}
+                      onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>{openRun === r.id ? 'Hide' : 'View'}</button>
+                  </td>
                 </tr>
+                {openRun === r.id && <tr className="stub-row"><td colSpan={11}><PayStubs run={r} /></td></tr>}
+                </Fragment>
               ))}
-              {runs.data?.length === 0 && <tr><td colSpan={10} className="muted">No payroll has been run yet.</td></tr>}
+              {runs.data?.length === 0 && <tr><td colSpan={11} className="muted">No payroll has been run yet.</td></tr>}
             </tbody>
           </table>
         </div>
       </Panel>
     </>
+  );
+}
+
+/** The pay stubs for one run: pick an employee to see theirs, and download one or all as PDF. */
+function PayStubs({ run }: { run: PayrollRunDto }) {
+  const stubs = useAsync(() => api.get<PayStubDto[]>(`/payroll/runs/${run.id}/stubs`), [run.id]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const action = useAction();
+  const stub = stubs.data?.find((s) => s.employeeId === selected) ?? stubs.data?.[0];
+  return (
+    <div className="pay-stubs">
+      <ErrorBanner message={stubs.error ?? action.error} />
+      <Loading show={stubs.loading && !stubs.data} />
+      {stubs.data && stub && (
+        <>
+          <div className="inline">
+            <label className="muted">Employee{' '}
+              <select value={stub.employeeId} onChange={(e) => setSelected(e.target.value)} aria-label="Pay stub for">
+                {stubs.data.map((s) => <option key={s.employeeId} value={s.employeeId}>{s.employeeName} ({formatMoney(s.netPay.current)})</option>)}
+              </select>
+            </label>
+            <button className="secondary" onClick={() => void action.run(() => download(`/payroll/runs/${run.id}/stubs/pdf?employeeId=${stub.employeeId}`))}>
+              Download {stub.employeeName}&rsquo;s stub (PDF)
+            </button>
+            <button className="secondary" onClick={() => void action.run(() => download(`/payroll/runs/${run.id}/stubs/pdf`))}>
+              All {stubs.data.length} stubs (PDF)
+            </button>
+          </div>
+          <PayStub stub={stub} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function PayStub({ stub: s }: { stub: PayStubDto }) {
+  const rows = (lines: PayStubLineDto[]) => lines.map((l) => (
+    <tr key={l.label}><td>{l.label}</td><td className="num">{formatMoney(l.current)}</td><td className="num">{formatMoney(l.yearToDate)}</td></tr>
+  ));
+  const total = (l: PayStubLineDto) => (
+    <tr className="total" key={l.label}><th>{l.label}</th><th className="num">{formatMoney(l.current)}</th><th className="num">{formatMoney(l.yearToDate)}</th></tr>
+  );
+  return (
+    <article className="pay-stub" aria-label={`Pay stub for ${s.employeeName}`}>
+      <header>
+        <div>
+          <strong>{s.employeeName}</strong> <span className="muted">{s.title}</span>
+          <div className="muted">{s.employeeAddress ?? 'No address on file'} · SSN {s.ssnLast4 ? `•••-••-${s.ssnLast4}` : 'not on file'}</div>
+          <div className="muted">Paid {formatDate(s.payDate)} for {formatDate(s.periodStart)} – {formatDate(s.periodEnd)}</div>
+        </div>
+        <div className="net"><span className="muted">Net pay</span><strong>{formatMoney(s.netPay.current)}</strong></div>
+      </header>
+      {!s.withholdingApplied && <p className="muted">Paid before withholding was enabled: gross pay with nothing withheld.</p>}
+      <div className="stub-grid">
+        <table aria-label="Earnings">
+          <thead><tr><th>Earnings</th><th className="num">Hours</th><th className="num">Rate</th><th className="num">This period</th><th className="num">Year to date</th></tr></thead>
+          <tbody>
+            {s.earnings.map((l) => (
+              <tr key={l.label}><td>{l.label}</td><td className="num">{l.hours != null ? hours(l.hours) : ''}</td><td className="num">{l.rate != null ? formatMoney(l.rate) : ''}</td>
+                <td className="num">{formatMoney(l.current)}</td><td className="num">{formatMoney(l.yearToDate)}</td></tr>
+            ))}
+            <tr className="total"><th>Gross pay</th><th /><th /><th className="num">{formatMoney(s.gross.current)}</th><th className="num">{formatMoney(s.gross.yearToDate)}</th></tr>
+          </tbody>
+        </table>
+        <table aria-label="Deductions">
+          <thead><tr><th>Deductions</th><th className="num">This period</th><th className="num">Year to date</th></tr></thead>
+          <tbody>{rows(s.deductions)}{total(s.totalDeductions)}{total(s.netPay)}</tbody>
+        </table>
+        <table aria-label="Paid by employer">
+          <thead><tr><th>Paid by employer</th><th className="num">This period</th><th className="num">Year to date</th></tr></thead>
+          <tbody>
+            {rows(s.employerContributions)}
+            {s.employerContributions.length === 0 && <tr><td colSpan={3} className="muted">None</td></tr>}
+            <tr><td>Taxable wages (gross less pre-tax 401(k))</td><td className="num">{formatMoney(s.federalTaxableWages.current)}</td><td className="num">{formatMoney(s.federalTaxableWages.yearToDate)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">Settings on file: {s.taxSettings.join(' · ')}</p>
+    </article>
   );
 }
 

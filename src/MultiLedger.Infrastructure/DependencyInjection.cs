@@ -53,6 +53,7 @@ public static class DependencyInjection
         services.AddScoped<PayrollService>();
         services.AddScoped<PayrollSettingsService>();
         services.AddScoped<W2Service>();
+        services.AddScoped<PayStubService>();
         services.AddScoped<AccountService>();
         services.AddScoped<ClientService>();
         services.AddScoped<VendorService>();

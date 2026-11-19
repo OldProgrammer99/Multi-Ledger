@@ -59,6 +59,20 @@ public sealed class PayrollController(PayrollService payroll) : ControllerBase
     [HttpGet("runs/{id:guid}")]
     public async Task<ActionResult<PayrollRunDto>> Run(Guid id, CancellationToken ct) => Ok(await payroll.GetRunAsync(id, ct));
 
+    /// <summary>Pay stubs for a run: every employee, or one with ?employeeId=.</summary>
+    [HttpGet("runs/{id:guid}/stubs")]
+    public async Task<ActionResult<IReadOnlyList<PayStubDto>>> Stubs(Guid id, [FromQuery] Guid? employeeId, [FromServices] PayStubService stubs, CancellationToken ct) =>
+        Ok(await stubs.ListAsync(id, employeeId, ct));
+
+    /// <summary>Pay stubs as a PDF, one employee per page, or one employee's with ?employeeId=.</summary>
+    [HttpGet("runs/{id:guid}/stubs/pdf")]
+    public async Task<IActionResult> StubsPdf(Guid id, [FromQuery] Guid? employeeId, [FromServices] PayStubService stubs, CancellationToken ct)
+    {
+        var file = await stubs.PdfAsync(id, employeeId, ct);
+        Response.Headers.CacheControl = "no-store";
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
     [HttpPost("preview")]
     public async Task<ActionResult<PayrollPreviewDto>> Preview(PayrollPeriodRequest req, CancellationToken ct) => Ok(await payroll.PreviewAsync(req, ct));
 

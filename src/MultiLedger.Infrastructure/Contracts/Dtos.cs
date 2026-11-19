@@ -161,6 +161,19 @@ public record W2Dto(
     string? StateCode, decimal StateWages, decimal StateWithholding, DateTime GeneratedUtc);
 public record W2BatchDto(int TaxYear, IReadOnlyList<W2Dto> Forms, IReadOnlyList<string> Warnings);
 
+/// <summary>One line of a pay stub: this paycheck and the calendar year to date (through this paycheck).</summary>
+/// <param name="Rate">Hourly rate, when every hour in the period was paid at the same rate.</param>
+public record PayStubLineDto(string Label, decimal? Hours, decimal? Rate, decimal Current, decimal YearToDate);
+/// <summary>An employee's pay stub for one payroll run, built from the stored payroll records.</summary>
+/// <param name="TaxSettings">The employee's current W-4, state and 401(k) settings, in words.</param>
+/// <param name="WithholdingApplied">False for runs made before withholding existed (gross pay, nothing withheld).</param>
+public record PayStubDto(
+    Guid PayrollRunId, int RunNumber, Guid EmployeeId, string EmployeeName, string Title, string? EmployeeAddress, string? SsnLast4,
+    string EmployerName, string? EmployerAddress, string? EmployerEin,
+    DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate, bool WithholdingApplied, IReadOnlyList<string> TaxSettings,
+    IReadOnlyList<PayStubLineDto> Earnings, IReadOnlyList<PayStubLineDto> Deductions, IReadOnlyList<PayStubLineDto> EmployerContributions,
+    PayStubLineDto Gross, PayStubLineDto FederalTaxableWages, PayStubLineDto TotalDeductions, PayStubLineDto NetPay);
+
 /// <param name="Utilization">Billable hours ÷ total hours (0–1).</param>
 /// <param name="BillableValue">Billable hours × each employee's bill rate.</param>
 public record HoursSummaryRowDto(

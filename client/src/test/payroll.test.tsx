@@ -191,4 +191,47 @@ describe('Payroll page', () => {
     const year = new Date().getFullYear() - 1;
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === `/api/payroll/w2/${year}/pdf?id=w1`)).toBe(true));
   });
+
+  it('shows each employee\'s pay stub for a past run and downloads it', async () => {
+    signIn('Admin');
+    const run = { ...preview, id: 'r7', number: 7, journalEntryId: 'je7', withholdingApplied: true };
+    const line = (label: string, current: number, yearToDate: number, hours: number | null = null, rate: number | null = null) => ({ label, hours, rate, current, yearToDate });
+    const stub = (employeeId: string, employeeName: string, net: number) => ({
+      payrollRunId: 'r7', runNumber: 7, employeeId, employeeName, title: 'Foreman', employeeAddress: '1 Elm St', ssnLast4: '1234',
+      employerName: 'Acme Builders', employerAddress: '1 Main St', employerEin: '12-3456789',
+      periodStart: '2026-03-02', periodEnd: '2026-03-15', payDate: '2026-03-20', withholdingApplied: true,
+      taxSettings: ['Federal: Single or married filing separately (2020 or later W-4)', '401(k): 5% of pay'],
+      earnings: [line('Regular pay - job time', 320, 3200, 8, 40)],
+      deductions: [line('401(k) (pre-tax)', 16, 160), line('Federal income tax', 20.5, 205)],
+      employerContributions: [line('401(k) match', 16, 160)],
+      gross: line('Gross pay', 320, 3200), federalTaxableWages: line('Federal taxable wages', 304, 3040),
+      totalDeductions: line('Total deductions', 75.22, 752.2), netPay: line('Net pay', net, net * 10),
+    });
+    const stubs = [stub('e1', 'Pat Foreman', 244.78), stub('e2', 'Sam Helper', 111.11)];
+    const fetchMock = vi.fn(async (url: string) => {
+      const body = url === '/api/payroll/runs/r7/stubs' ? stubs : url.startsWith('/api/payroll/runs/r7/stubs/pdf') ? {} :
+        url.startsWith('/api/payroll/runs') ? [run] : url.startsWith('/api/employees') ? employees : url.startsWith('/api/estimates') ? estimates :
+        url.startsWith('/api/timecards') ? [] : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:stub'), revokeObjectURL: vi.fn() });
+    renderAt('/payroll');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('tab', { name: 'Payroll runs' }));
+    await user.click(await screen.findByRole('button', { name: 'Pay stubs for payroll 7' }));
+    const pat = await screen.findByRole('article', { name: 'Pay stub for Pat Foreman' });
+    expect(within(pat).getByText('•••-••-1234', { exact: false })).toBeInTheDocument();
+    const deductions = within(pat).getByRole('table', { name: 'Deductions' });
+    expect(within(within(deductions).getByRole('row', { name: /Federal income tax/ })).getByText('$205.00')).toBeInTheDocument(); // year to date
+    expect(within(within(deductions).getByRole('row', { name: /Net pay/ })).getByText('$2,447.80')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Pay stub for'), 'e2');
+    expect(await screen.findByRole('article', { name: 'Pay stub for Sam Helper' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Download Sam Helper.s stub/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/payroll/runs/r7/stubs/pdf?employeeId=e2')).toBe(true));
+    await user.click(screen.getByRole('button', { name: 'All 2 stubs (PDF)' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/payroll/runs/r7/stubs/pdf')).toBe(true));
+  });
 });

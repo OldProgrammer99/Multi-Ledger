@@ -268,5 +268,55 @@ public sealed class PayrollTests : IAsyncLifetime, IDisposable
         await Assert.ThrowsAsync<DomainException>(() => _t.W2s.GenerateAsync(2027)); // future
     }
 
+    [Fact]
+    public async Task Pay_stubs_show_each_paycheck_with_year_to_date_totals()
+    {
+        await Setup(matchPercent: 50, groups: 1, 6);
+        await _t.PayrollSettings.AddOregonTaxesAsync();
+        var pat = await SetTax(await Hire(pay: 40m), Tax(DeferralType.Percent, 5));
+        var sam = await Hire("Sam Helper", pay: 20m);
+        var job = await Job();
+        await Log(pat, D2025(1, 6), 8, job.Id);                  // 320.00 job time
+        await Log(pat, D2025(1, 7), 2, billable: false);         //  80.00 other time
+        await Log(sam, D2025(1, 6), 5, billable: false);         // 100.00
+        var r1 = await _t.Payroll.RunAsync(new PayrollPeriodRequest(D2025(1, 6), D2025(1, 19), D2025(1, 24)));
+        await Log(pat, D2025(1, 20), 10, job.Id);                // 400.00
+        var r2 = await _t.Payroll.RunAsync(new PayrollPeriodRequest(D2025(1, 20), D2025(2, 2), D2025(2, 7)));
+
+        var stub = Assert.Single(await _t.PayStubs.ListAsync(r2.Id, pat.Id));
+        var line1 = r1.Lines.Single(l => l.EmployeeId == pat.Id);
+        var line2 = Assert.Single(r2.Lines);
+        Assert.Equal((r2.Number, D2025(2, 7), true), (stub.RunNumber, stub.PayDate, stub.WithholdingApplied));
+        Assert.Equal((400m, 800m), (stub.Gross.Current, stub.Gross.YearToDate));
+        Assert.Equal((line2.NetPay, line1.NetPay + line2.NetPay), (stub.NetPay.Current, stub.NetPay.YearToDate));
+        Assert.Equal(stub.Gross.Current - stub.TotalDeductions.Current, stub.NetPay.Current);
+        Assert.Equal(stub.TotalDeductions.Current, stub.Deductions.Sum(d => d.Current));
+        Assert.Equal(stub.TotalDeductions.YearToDate, stub.Deductions.Sum(d => d.YearToDate));
+
+        var jobTime = stub.Earnings.Single(e => e.Label.Contains("job"));
+        Assert.Equal((10m, 40m, 400m, 720m), (jobTime.Hours, jobTime.Rate, jobTime.Current, jobTime.YearToDate));
+        var other = stub.Earnings.Single(e => e.Label.Contains("other"));
+        Assert.Equal((0m, 0m, 80m), (other.Hours, other.Current, other.YearToDate)); // nothing this period, still on the year
+        Assert.Equal((20m, 40m), (stub.Deductions.Single(d => d.Label.StartsWith("401(k)")).Current, stub.Deductions.Single(d => d.Label.StartsWith("401(k)")).YearToDate));
+        Assert.Equal(line2.FederalWithholding, stub.Deductions.Single(d => d.Label == "Federal income tax").Current);
+        Assert.Equal(line2.StateWithholding, stub.Deductions.Single(d => d.Label == "Oregon income tax").Current);
+        Assert.Equal(0.40m, stub.Deductions.Single(d => d.Label.Contains("transit", StringComparison.OrdinalIgnoreCase)).Current); // 0.1% of 400
+        Assert.Equal((10m, 20m), (stub.EmployerContributions.Single(c => c.Label == "401(k) match").Current, stub.EmployerContributions.Single(c => c.Label == "401(k) match").YearToDate));
+        Assert.Equal((380m, 760m), (stub.FederalTaxableWages.Current, stub.FederalTaxableWages.YearToDate));
+        Assert.Contains("401(k): 5% of pay", stub.TaxSettings);
+        Assert.Equal(("1234", "12-3456789"), (stub.SsnLast4, stub.EmployerEin));
+
+        // The first run's stubs cover both employees and don't count later paychecks.
+        var first = await _t.PayStubs.ListAsync(r1.Id, null);
+        Assert.Equal(["Pat Foreman", "Sam Helper"], first.Select(s => s.EmployeeName));
+        Assert.Equal((400m, 400m), (first[0].Gross.Current, first[0].Gross.YearToDate));
+        Assert.DoesNotContain(await _t.PayStubs.ListAsync(r2.Id, null), s => s.EmployeeId == sam.Id); // Sam wasn't paid in run 2
+
+        Assert.StartsWith("%PDF", System.Text.Encoding.ASCII.GetString((await _t.PayStubs.PdfAsync(r1.Id, null)).Content[..4]));
+        Assert.EndsWith("-pat-foreman.pdf", (await _t.PayStubs.PdfAsync(r2.Id, pat.Id)).FileName);
+        await Assert.ThrowsAsync<NotFoundException>(() => _t.PayStubs.ListAsync(r2.Id, sam.Id));
+        await Assert.ThrowsAsync<NotFoundException>(() => _t.PayStubs.ListAsync(Guid.NewGuid(), null));
+    }
+
     private static DateOnly D2025(int m, int d) => new(2025, m, d);
 }
