@@ -15,6 +15,7 @@ import UsersPage from './pages/UsersPage';
 import ExportsPage from './pages/ExportsPage';
 import SettingsPage from './pages/SettingsPage';
 import PayrollPage from './pages/PayrollPage';
+import ReportsPage from './pages/ReportsPage';
 
 function RequireAuth() {
   const { session } = useAuth();
@@ -35,6 +36,7 @@ function Layout() {
     ['/journal', 'General Journal', true],
     ['/ledger', 'General Ledger', true],
     ['/accounts', 'Chart of Accounts', true],
+    ['/reports', 'Reports', true],
     ['/exports', 'Data Export', canWrite],
     ['/users', 'Users', hasRole('Admin')],
     ['/settings', 'Settings', hasRole('Admin')],
@@ -81,6 +83,7 @@ export default function App() {
         <Route path="journal" element={<JournalPage />} />
         <Route path="ledger" element={<LedgerPage />} />
         <Route path="accounts" element={<AccountsPage />} />
+        <Route path="reports" element={<ReportsPage />} />
         <Route path="exports" element={<ExportsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="settings" element={<SettingsPage />} />

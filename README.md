@@ -85,6 +85,19 @@ Shared database, shared schema, with a `TenantId` on every tenant-owned row. Iso
 - **General journal:** balanced manual entries, saved as drafts and then posted. Posted entries are immutable; corrections are made by reversal.
 - **General ledger:** per-account detail with opening and running balances, a trial balance as of any date, and a dashboard.
 - **Exports:** CSV per dataset or a ZIP of everything (with a manifest). Values are protected against spreadsheet formula injection.
+- **Financial statements** (Reports page, all roles; `GET /api/reports/{report}?from=&to=&columns=&format=`):
+  - **Reports:**
+    - Balance sheet (at the end date, or at the end of each month, quarter or year)
+    - Income statement (the period against the same period last year, with % of revenue)
+    - Profit and loss (by month, quarter or year, with a total)
+    - Cash flow statement (indirect method, reconciled to cash)
+  - **Formats:**
+    - PDF: US Letter, Carlito font embedded, up to 14 columns.
+    - Excel: formatted, with a Review sheet.
+    - CSV: one header row, plain invariant numbers, UTF-8 with a byte-order mark. It opens in Excel and imports into Google Sheets.
+  - **Problem checks:** major problems are highlighted and listed, for example the balance sheet not balancing, negative equity or cash, unusual balances, losses, low liquidity, unposted entries, and receivables more than 90 days overdue.
+  - **Account classification** uses the account codes: assets 1500 and up are property and equipment (investing), liabilities 2500 and up are long-term (financing), and expenses 5000–5999 are cost of goods sold.
+  - **PDF library:** PDFsharp/MigraDoc is pinned to **6.2.4, the last MIT-licensed release**. Later releases are AGPL, so don't upgrade it without a licence review.
 - **Payroll:**
   - Hourly employees each have a pay rate (cost) and a bill rate (value of a billable hour).
   - Timecards record hours per employee per day. Billable time is charged to a job (an accepted estimate). Each timecard keeps the pay rate in effect when it was entered.

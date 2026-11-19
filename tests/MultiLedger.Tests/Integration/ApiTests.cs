@@ -14,7 +14,6 @@ using Microsoft.IdentityModel.Tokens;
 using MultiLedger.Domain.Sales;
 using MultiLedger.Domain.Tenancy;
 using MultiLedger.Infrastructure.Contracts;
-using MultiLedger.Infrastructure.Reports;
 
 namespace MultiLedger.Tests.Integration;
 
@@ -136,23 +135,50 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
     }
 
-    [Fact]
-    public async Task Balance_sheet_downloads_as_an_excel_workbook()
+    [Theory]
+    [InlineData("balance-sheet")]
+    [InlineData("income-statement")]
+    [InlineData("profit-and-loss")]
+    [InlineData("cash-flow")]
+    public async Task Financial_reports_download_as_pdf_excel_and_csv(string report)
     {
         var (client, auth) = await RegisterAsync();
-        var year = DateTime.UtcNow.Year;
+        var range = "from=2026-01-01&to=2026-03-31";
 
-        var res = await client.GetAsync($"/api/exports/balance-sheet?fromYear={year - 1}&toYear={year}");
+        var pdf = await client.GetAsync($"/api/reports/{report}?{range}&format=pdf");
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+        Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString((await pdf.Content.ReadAsByteArrayAsync())[..5]));
+        var disposition = pdf.Content.Headers.ContentDisposition!;
+        Assert.Equal($"{auth.Tenant.Slug}-{report}-20260101-20260331.pdf", disposition.FileNameStar ?? disposition.FileName!.Trim('"'));
 
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.Equal(BalanceSheetService.XlsxContentType, res.Content.Headers.ContentType?.MediaType);
-        var disposition = res.Content.Headers.ContentDisposition!;
-        Assert.Equal($"{auth.Tenant.Slug}-balance-sheet-{year - 1}-{year}.xlsx", disposition.FileNameStar ?? disposition.FileName!.Trim('"'));
-        using var wb = new XLWorkbook(await res.Content.ReadAsStreamAsync());
-        Assert.Equal(auth.Tenant.Name, wb.Worksheet(BalanceSheetWorkbook.StatementSheet).Cell(1, 1).GetString());
+        var xlsx = await client.GetAsync($"/api/reports/{report}?{range}&format=xlsx&columns=month");
+        Assert.Equal(HttpStatusCode.OK, xlsx.StatusCode);
+        using var wb = new XLWorkbook(await xlsx.Content.ReadAsStreamAsync());
+        Assert.Equal(auth.Tenant.Name, wb.Worksheet(1).Cell(1, 1).GetString());
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/exports/balance-sheet?fromYear={year}&toYear={year + 1}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync("/api/exports/balance-sheet")).StatusCode);
+        var csv = await client.GetAsync($"/api/reports/{report}?{range}&format=csv");
+        Assert.Equal("text/csv", csv.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("Section,Line type,Code,Account", (await csv.Content.ReadAsStringAsync()).TrimStart('﻿'));
+    }
+
+    [Fact]
+    public async Task Financial_reports_validate_input_and_are_readable_by_viewers()
+    {
+        var (admin, reg) = await RegisterAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/reports/balance-sheet?format=docx")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/reports/profit-and-loss?columns=week")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/reports/income-statement?from=2026-05-01&to=2026-04-01")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, // 24 monthly columns don't fit on a PDF page
+            (await admin.GetAsync("/api/reports/profit-and-loss?from=2024-01-01&to=2025-12-31&columns=month&format=pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/reports/trial-balance-sheet")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync("/api/reports/balance-sheet")).StatusCode);
+
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("viewer@reports.test", "Viewer", Password, UserRole.Viewer)));
+        var viewer = Anonymous();
+        var login = await Ok<AuthResponse>(await Post(viewer, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, "viewer@reports.test", Password)));
+        viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/reports/income-statement?format=csv")).StatusCode);
     }
 
     [Fact]

@@ -107,8 +107,8 @@ public sealed class SchemaUpgradeTests : IDisposable
         db.Users.Add(new User { TenantId = tenant.Id, Email = "owner@existing.test", DisplayName = "Owner", PasswordHash = "x" });
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tenants\" DROP COLUMN \"CheckPaperColor\"");
-        foreach (var table in new[] { "Timecards", "PayrollRuns", "Employees" })
-            await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{table}\"");
+        foreach (var drop in new[] { "DROP TABLE \"Timecards\"", "DROP TABLE \"PayrollRuns\"", "DROP TABLE \"Employees\"" })
+            await db.Database.ExecuteSqlRawAsync(drop);
         return tenant.Id;
     }
 

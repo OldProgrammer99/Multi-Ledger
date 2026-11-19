@@ -93,7 +93,7 @@ public sealed class TenantSession : IDisposable
         Payments = new PaymentService(db, Journal, database.Gateway, context);
         Ledger = new LedgerService(db, database.Clock);
         Exports = new ExportService(db, Ledger, context, database.Clock);
-        BalanceSheets = new BalanceSheetService(db, context, database.Clock);
+        Reports = new FinancialReportService(db, context, database.Clock);
         Employees = new EmployeeService(db);
         Timecards = new TimecardService(db);
         Payroll = new PayrollService(db, Journal);
@@ -132,7 +132,7 @@ public sealed class TenantSession : IDisposable
     public PaymentService Payments { get; }
     public LedgerService Ledger { get; }
     public ExportService Exports { get; }
-    public BalanceSheetService BalanceSheets { get; }
+    public FinancialReportService Reports { get; }
     public EmployeeService Employees { get; }
     public TimecardService Timecards { get; }
     public PayrollService Payroll { get; }

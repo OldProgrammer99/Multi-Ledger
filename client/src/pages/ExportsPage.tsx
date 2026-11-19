@@ -17,49 +17,6 @@ const datasets: { key: string; label: string; dated: boolean }[] = [
   { key: 'trial-balance', label: 'Trial balance (as of "To" date)', dated: true },
 ];
 
-const MAX_BALANCE_SHEET_YEARS = 10;
-
-function BalanceSheetExport() {
-  const thisYear = new Date().getFullYear();
-  const years = Array.from({ length: 25 }, (_, i) => thisYear - i);
-  const [fromYear, setFromYear] = useState(thisYear - 2);
-  const [toYear, setToYear] = useState(thisYear);
-  const { busy, error, run } = useAction();
-
-  const problem = fromYear > toYear
-    ? 'The first year must be on or before the last year.'
-    : toYear - fromYear + 1 > MAX_BALANCE_SHEET_YEARS
-      ? `Choose at most ${MAX_BALANCE_SHEET_YEARS} years.`
-      : null;
-
-  return (
-    <Panel title="Balance sheet (Excel)">
-      <p className="muted">
-        Year-end balance sheets side by side, as of December 31 of each year ({thisYear} to date). Major problems, such as
-        negative cash or liabilities exceeding assets, are highlighted and explained on a Review sheet in the workbook.
-      </p>
-      <div className="inline" style={{ marginBottom: '0.5rem' }}>
-        <label className="muted">First year
-          <select value={fromYear} onChange={(e) => setFromYear(Number(e.target.value))} style={{ width: 110 }}>
-            {years.map((y) => <option key={y} value={y}>{y}</option>)}
-          </select>
-        </label>
-        <label className="muted">Last year
-          <select value={toYear} onChange={(e) => setToYear(Number(e.target.value))} style={{ width: 110 }}>
-            {years.map((y) => <option key={y} value={y}>{y}</option>)}
-          </select>
-        </label>
-        <button disabled={busy || problem !== null}
-          onClick={() => void run(() => download(`/exports/balance-sheet${qs({ fromYear, toYear })}`))}>
-          {busy ? 'Preparing…' : 'Download .xlsx'}
-        </button>
-      </div>
-      {problem && <p className="muted" role="status">{problem}</p>}
-      <ErrorBanner message={error} />
-    </Panel>
-  );
-}
-
 export default function ExportsPage() {
   const { session, canWrite } = useAuth();
   const [from, setFrom] = useState('');
@@ -71,7 +28,7 @@ export default function ExportsPage() {
   return (
     <>
       <PageHeader title="Data Export" />
-      <BalanceSheetExport />
+      <p className="muted">Financial statements (balance sheet, income statement, profit and loss, cash flow) are on the <a href="/reports">Reports</a> page.</p>
       <Panel title="Export your organization's data">
         <p className="muted">
           Exports contain only <strong>{session?.tenant.name}</strong> data. Files are CSV (UTF-8) and open in Excel or any spreadsheet.

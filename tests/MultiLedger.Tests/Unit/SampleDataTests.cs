@@ -3,7 +3,9 @@ using MultiLedger.Domain.Common;
 using MultiLedger.Domain.Payroll;
 using MultiLedger.Domain.Purchasing;
 using MultiLedger.Domain.Sales;
+using MultiLedger.Infrastructure.Reports;
 using MultiLedger.Infrastructure.SampleData;
+using Keys = MultiLedger.Infrastructure.Reports.FinancialReportService.Keys;
 using MultiLedger.Tests.TestSupport;
 
 namespace MultiLedger.Tests.Unit;
@@ -105,8 +107,40 @@ public sealed class SampleDataTests(SampleDataFixture fixture) : IClassFixture<S
         var tb = await _t.Ledger.GetTrialBalanceAsync(null);
         Assert.True(tb.IsBalanced);
         Assert.True(_summary.LowestCash > 0);
-        var bs = await _t.BalanceSheets.BuildAsync(_db.Today.Year - 1, _db.Today.Year);
+        var bs = await _t.Reports.BuildAsync(ReportKind.BalanceSheet, new DateOnly(_db.Today.Year - 1, 1, 1), _db.Today, ReportColumns.Year);
         Assert.Equal(0, bs.CriticalCount);
+    }
+
+    [Fact]
+    public async Task Financial_statements_agree_with_each_other()
+    {
+        var (from, to) = (new DateOnly(_db.Today.Year, 1, 1), _db.Today);
+        decimal Value(FinancialReport r, string key, int column) => r.Rows.Single(x => x.Key == key).Values[column]!.Value;
+
+        var income = await _t.Reports.BuildAsync(ReportKind.IncomeStatement, from, to, null);
+        var pnl = await _t.Reports.BuildAsync(ReportKind.ProfitAndLoss, from, to, ReportColumns.Month);
+        var balance = await _t.Reports.BuildAsync(ReportKind.BalanceSheet, from, to, ReportColumns.Total);
+        var cash = await _t.Reports.BuildAsync(ReportKind.CashFlow, from, to, ReportColumns.Quarter);
+
+        // Net income is the same everywhere.
+        var netIncome = Value(income, Keys.NetIncome, 0);
+        Assert.NotEqual(0m, netIncome);
+        Assert.Equal(netIncome, Value(pnl, Keys.NetIncome, pnl.Columns.Count - 1));
+        Assert.Equal(netIncome, pnl.Rows.Single(x => x.Key == Keys.NetIncome).Values.Take(pnl.Columns.Count - 1).Sum());
+        Assert.Equal(netIncome, Value(balance, Keys.NetIncome, 0));
+        Assert.Equal(netIncome, Value(cash, Keys.NetIncome, cash.Columns.Count - 1));
+
+        // The balance sheet balances, and the cash flow ends at the balance sheet's cash.
+        Assert.Equal(0m, Value(balance, Keys.Difference, 0));
+        var cashAccount = await _t.Db.Accounts.SingleAsync(a => a.Code == "1000");
+        Assert.Equal(Value(balance, Keys.Account(cashAccount.Id), 0), Value(cash, Keys.EndingCash, cash.Columns.Count - 1));
+        Assert.All(cash.Rows.Single(x => x.Key == Keys.Difference).Values, v => Assert.Equal(0m, v));
+        Assert.Equal(0, cash.CriticalCount);
+
+        // Every format renders.
+        foreach (var kind in Enum.GetValues<ReportKind>())
+            foreach (var format in Enum.GetValues<ReportFormat>())
+                Assert.NotEmpty((await _t.Reports.ExportAsync(kind, from, to, kind == ReportKind.ProfitAndLoss ? ReportColumns.Quarter : null, format)).Content);
     }
 
     [Fact]

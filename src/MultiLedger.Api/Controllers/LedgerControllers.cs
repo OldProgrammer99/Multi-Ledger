@@ -78,21 +78,50 @@ public sealed class LedgerController(LedgerService ledger) : ControllerBase
 }
 
 [ApiController]
-[Route("api/exports")]
-[Authorize(Policy = Policies.CanWrite)]
-public sealed class ExportsController(ExportService exports, BalanceSheetService balanceSheets) : ControllerBase
+[Route("api/reports")]
+public sealed class ReportsController(FinancialReportService reports, TimeProvider clock) : ControllerBase
 {
-    [HttpGet]
-    public ActionResult<IReadOnlyList<string>> Datasets() => Ok(ExportService.Datasets);
-
-    /// <summary>Year-end balance sheets for fromYear..toYear as an Excel workbook, with major problems highlighted.</summary>
-    [HttpGet("balance-sheet")]
-    public async Task<IActionResult> BalanceSheet([FromQuery] int? fromYear, [FromQuery] int? toYear, CancellationToken ct)
+    private static readonly Dictionary<string, ReportKind> Kinds = new(StringComparer.OrdinalIgnoreCase)
     {
-        var file = await balanceSheets.ExportXlsxAsync(fromYear, toYear, ct);
+        ["balance-sheet"] = ReportKind.BalanceSheet,
+        ["income-statement"] = ReportKind.IncomeStatement,
+        ["profit-and-loss"] = ReportKind.ProfitAndLoss,
+        ["cash-flow"] = ReportKind.CashFlow,
+    };
+
+    /// <summary>
+    /// A financial statement for from..to (default: year to date) as pdf, xlsx or csv.
+    /// columns: total, month, quarter or year (balance sheet, profit and loss, cash flow).
+    /// </summary>
+    [HttpGet("{report}")]
+    public async Task<IActionResult> Get(string report, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to,
+        [FromQuery] string? columns, [FromQuery] string format = "pdf", CancellationToken ct = default)
+    {
+        if (!Kinds.TryGetValue(report, out var kind)) return NotFound();
+        if (!Enum.TryParse<ReportFormat>(format, true, out var fmt) || !Enum.IsDefined(fmt))
+            return Problem(statusCode: 400, title: "Format must be pdf, xlsx or csv.");
+        ReportColumns? split = null;
+        if (!string.IsNullOrEmpty(columns))
+        {
+            if (!Enum.TryParse<ReportColumns>(columns, true, out var c) || !Enum.IsDefined(c))
+                return Problem(statusCode: 400, title: "Columns must be total, month, quarter or year.");
+            split = c;
+        }
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var end = to ?? today;
+        var file = await reports.ExportAsync(kind, from ?? new DateOnly(end.Year, 1, 1), end, split, fmt, ct);
         Response.Headers.CacheControl = "no-store";
         return File(file.Content, file.ContentType, file.FileName);
     }
+}
+
+[ApiController]
+[Route("api/exports")]
+[Authorize(Policy = Policies.CanWrite)]
+public sealed class ExportsController(ExportService exports) : ControllerBase
+{
+    [HttpGet]
+    public ActionResult<IReadOnlyList<string>> Datasets() => Ok(ExportService.Datasets);
 
     [HttpGet("{dataset}")]
     public async Task<IActionResult> Export(string dataset, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)

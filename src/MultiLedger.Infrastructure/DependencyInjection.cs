@@ -61,7 +61,7 @@ public static class DependencyInjection
         services.AddScoped<JournalService>();
         services.AddScoped<LedgerService>();
         services.AddScoped<ExportService>();
-        services.AddScoped<BalanceSheetService>();
+        services.AddScoped<FinancialReportService>();
         return services;
     }
 
