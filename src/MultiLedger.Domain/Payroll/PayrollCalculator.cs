@@ -61,11 +61,11 @@ public static class PayrollCalculator
         var room = Math.Max(0, limit - ytd.Retirement);
         var deferral = Math.Min(requested, Math.Min(room, gross));
         if (requested > gross && room >= gross)
-            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: the 401(k) deferral of {requested:C} is more than this paycheck's gross pay; reduced to {deferral:C}."));
+            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: the 401(k) deferral of {Money.Usd(requested)} is more than this paycheck's gross pay; reduced to {Money.Usd(deferral)}."));
         else if (deferral < requested)
-            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: 401(k) deferral reduced from {requested:C} to {deferral:C}; the {ctx.TaxYear} limit of {limit:C}{(catchUp > 0 ? $" (including {catchUp:C} catch-up)" : "")} is reached."));
+            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: 401(k) deferral reduced from {Money.Usd(requested)} to {Money.Usd(deferral)}; the {ctx.TaxYear} limit of {Money.Usd(limit)}{(catchUp > 0 ? $" (including {Money.Usd(catchUp)} catch-up)" : "")} is reached."));
         if (catchUp > 0 && priorYearSocialSecurityWages > t.RothCatchUpWageThreshold && ytd.Retirement + deferral > t.DeferralLimit)
-            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: earned over {t.RothCatchUpWageThreshold:C} last year, so catch-up contributions must be Roth. MultiLedger records all deferrals as pre-tax; have the plan administrator designate them as Roth."));
+            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: earned over {Money.Usd(t.RothCatchUpWageThreshold)} last year, so catch-up contributions must be Roth. MultiLedger records all deferrals as pre-tax; have the plan administrator designate them as Roth."));
 
         PayCalculation Compute(decimal deferralAmount)
         {
@@ -79,7 +79,7 @@ public static class PayrollCalculator
             var localNotices = new List<PayrollNotice>();
             if (match > additionsRoom)
             {
-                localNotices.Add(new(NoticeLevel.Warning, $"{employeeName}: employer match reduced from {match:C} to {additionsRoom:C}; the {ctx.TaxYear} limit of {t.AnnualAdditionsLimit:C} on total contributions is reached."));
+                localNotices.Add(new(NoticeLevel.Warning, $"{employeeName}: employer match reduced from {Money.Usd(match)} to {Money.Usd(additionsRoom)}; the {ctx.TaxYear} limit of {Money.Usd(t.AnnualAdditionsLimit)} on total contributions is reached."));
                 match = additionsRoom;
             }
 
@@ -126,9 +126,9 @@ public static class PayrollCalculator
         for (var i = 0; i < 5 && result.NetPay < 0 && result.Retirement > 0; i++)
             result = Compute(Math.Max(0, result.Retirement + result.NetPay - 0.01m));
         if (result.Retirement < deferral)
-            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: 401(k) deferral reduced to {result.Retirement:C} so take-home pay isn't negative."));
+            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: 401(k) deferral reduced to {Money.Usd(result.Retirement)} so take-home pay isn't negative."));
         if (result.NetPay < 0)
-            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: withholding is more than gross pay ({result.NetPay:C}); check extra withholding amounts."));
+            notices.Add(new(NoticeLevel.Warning, $"{employeeName}: withholding is more than gross pay ({Money.Usd(result.NetPay)}); check extra withholding amounts."));
         return result with { Notices = notices.Concat(result.Notices).ToList() };
     }
 
@@ -188,14 +188,14 @@ public static class PayrollCalculator
         var annualDeferral = e.RetirementDeferralType == DeferralType.Percent ? annualPay * e.RetirementDeferralValue / 100 : e.RetirementDeferralValue * payPeriodsPerYear;
         var limit = t.DeferralLimitFor(e.BirthDate, taxYear, out var catchUp);
         if (e.RetirementDeferralType == DeferralType.FixedAmount && e.RetirementDeferralValue > perPeriodPay)
-            warnings.Add($"{name}: {e.RetirementDeferralValue:C} per pay period is more than full-time pay of about {perPeriodPay:C}; deferrals will be limited to gross pay.");
+            warnings.Add($"{name}: {Money.Usd(e.RetirementDeferralValue)} per pay period is more than full-time pay of about {Money.Usd(perPeriodPay)}; deferrals will be limited to gross pay.");
         if (annualDeferral > limit)
-            warnings.Add($"{name}: this election would defer about {annualDeferral:C} a year, more than the {taxYear} limit of {limit:C}{(catchUp > 0 ? $" (including {catchUp:C} catch-up)" : catchUp == 0 && e.BirthDate is null ? " (no birth date, so no catch-up)" : "")}. Deferrals will stop when the limit is reached.");
+            warnings.Add($"{name}: this election would defer about {Money.Usd(annualDeferral)} a year, more than the {taxYear} limit of {Money.Usd(limit)}{(catchUp > 0 ? $" (including {Money.Usd(catchUp)} catch-up)" : catchUp == 0 && e.BirthDate is null ? " (no birth date, so no catch-up)" : "")}. Deferrals will stop when the limit is reached.");
         else if (e.RetirementDeferralType == DeferralType.Percent && e.RetirementDeferralValue > 50)
             warnings.Add($"{name}: deferring {e.RetirementDeferralValue}% of pay leaves little take-home pay after taxes.");
         var annualMatch = Math.Min(Math.Min(annualDeferral, limit) * matchPercent / 100, Math.Min(annualPay, t.CompensationLimit) * matchCapPercent / 100);
         if (Math.Min(annualDeferral, t.DeferralLimit) + annualMatch > t.AnnualAdditionsLimit)
-            warnings.Add($"{name}: deferrals plus employer match (about {Math.Min(annualDeferral, t.DeferralLimit) + annualMatch:C}) would exceed the {taxYear} limit of {t.AnnualAdditionsLimit:C} on total contributions; the match will be reduced.");
+            warnings.Add($"{name}: deferrals plus employer match (about {Money.Usd(Math.Min(annualDeferral, t.DeferralLimit) + annualMatch)}) would exceed the {taxYear} limit of {Money.Usd(t.AnnualAdditionsLimit)} on total contributions; the match will be reduced.");
         return warnings;
     }
 }

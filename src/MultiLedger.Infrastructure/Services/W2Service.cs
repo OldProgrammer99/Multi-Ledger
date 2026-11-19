@@ -39,7 +39,7 @@ public sealed class W2Service(AppDbContext db, TenantContext tenantContext, Time
         if (string.IsNullOrWhiteSpace(tenant.EmployerEin)) warnings.Add("The employer EIN is missing (Payroll settings).");
         if (string.IsNullOrWhiteSpace(tenant.EmployerAddress)) warnings.Add("The employer address is missing (Payroll settings).");
         if (legacy.Count > 0)
-            warnings.Add($"{legacy.Values.Sum():C} of {year} pay was processed before withholding existed, so no taxes were withheld on it. It's included as wages.");
+            warnings.Add($"{Money.Usd(legacy.Values.Sum())} of {year} pay was processed before withholding existed, so no taxes were withheld on it. It's included as wages.");
 
         var wageBase = TaxTables.For(year).SocialSecurityWageBase;
         var forms = new List<W2Form>();
