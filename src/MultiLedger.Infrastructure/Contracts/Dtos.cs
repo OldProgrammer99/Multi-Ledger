@@ -1,4 +1,5 @@
 using MultiLedger.Domain.Ledger;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Domain.Purchasing;
 using MultiLedger.Domain.Sales;
 using MultiLedger.Domain.Tenancy;
@@ -104,8 +105,14 @@ public record DashboardDto(decimal CashBalance, decimal AccountsReceivable, deci
 public record ExportFile(string FileName, string ContentType, byte[] Content);
 
 // ---------- Payroll ----------
-public record EmployeeDto(Guid Id, string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive);
-public record UpsertEmployeeRequest(string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive = true);
+/// <param name="MatchGroup">The employee's 401(k) match group (1 = lowest paid) and that group's cap as a percent of pay.</param>
+/// <param name="Warnings">Problems with the 401(k) election projected over a year, e.g. exceeding the IRS limit.</param>
+public record EmployeeDto(
+    Guid Id, string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive,
+    EmployeeTaxProfile Tax, int MatchGroup, decimal MatchCapPercent, IReadOnlyList<string> Warnings);
+/// <param name="Tax">W-4, state and 401(k) settings. Omit to keep the current settings (new employees: single, no deferral).</param>
+public record UpsertEmployeeRequest(string Name, string? Email, string Title, decimal HourlyRate, decimal BillRate, DateOnly HireDate, bool IsActive = true,
+    EmployeeTaxProfile? Tax = null);
 
 public record TimecardDto(
     Guid Id, Guid EmployeeId, string EmployeeName, DateOnly Date, decimal Hours, bool Billable,
@@ -115,14 +122,44 @@ public record TimecardDto(
 public record UpsertTimecardRequest(Guid EmployeeId, DateOnly Date, decimal Hours, bool Billable, Guid? EstimateId, string? Description);
 
 public record PayrollPeriodRequest(DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate);
-public record PayrollLineDto(Guid EmployeeId, string EmployeeName, decimal Hours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay);
+/// <param name="EmployerTaxes">Employer Social Security and Medicare (a cost to the employer, not deducted from pay).</param>
+public record PayrollLineDto(
+    Guid EmployeeId, string EmployeeName, decimal Hours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay,
+    decimal Retirement, decimal EmployerMatch, decimal FederalWithholding, decimal SocialSecurityTax, decimal MedicareTax,
+    decimal StateWithholding, decimal OtherTaxes, decimal NetPay, decimal EmployerTaxes);
+/// <param name="Warnings">Limits reached or amounts adjusted (401(k) caps, match reductions, missing tax tables, ...).</param>
 public record PayrollPreviewDto(
     DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate, IReadOnlyList<PayrollLineDto> Lines,
-    decimal TotalHours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay);
+    decimal TotalHours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay,
+    decimal Retirement, decimal EmployerMatch, decimal EmployeeTaxes, decimal EmployerTaxes, decimal NetPay, IReadOnlyList<string> Warnings);
+/// <param name="WithholdingApplied">False for runs made before withholding existed (gross pay only).</param>
 public record PayrollRunDto(
     Guid Id, int Number, DateOnly PeriodStart, DateOnly PeriodEnd, DateOnly PayDate,
     decimal TotalHours, decimal BillableHours, decimal DirectLabor, decimal IndirectWages, decimal GrossPay,
-    Guid JournalEntryId, IReadOnlyList<PayrollLineDto> Lines);
+    decimal Retirement, decimal EmployerMatch, decimal EmployeeTaxes, decimal EmployerTaxes, decimal NetPay,
+    Guid JournalEntryId, bool WithholdingApplied, IReadOnlyList<PayrollLineDto> Lines, IReadOnlyList<string> Warnings);
+
+public record OtherTaxDto(Guid Id, string Name, string W2Label, decimal RatePercent, decimal? AnnualWageBase, bool IsActive);
+public record UpsertOtherTaxRequest(string Name, string W2Label, decimal RatePercent, decimal? AnnualWageBase, bool IsActive = true);
+public record MatchGroupMemberDto(Guid EmployeeId, string Name, decimal AnnualPay, int Group, decimal CapPercent);
+/// <param name="MatchPercent">Employer match as a percent of each employee's deferral (100 = dollar for dollar).</param>
+/// <param name="MatchCaps">Cap on the match as a percent of pay, one per group, lowest-paid group first.</param>
+public record PayrollSettingsDto(
+    int PayPeriodsPerYear, StateTaxMethod StateTaxMethod, decimal StateFlatRate,
+    string? EmployerEin, string? EmployerAddress, string? StateEmployerId,
+    decimal MatchPercent, int MatchGroups, IReadOnlyList<decimal> MatchCaps,
+    IReadOnlyList<MatchGroupMemberDto> Members, IReadOnlyList<OtherTaxDto> OtherTaxes, IReadOnlyList<string> Warnings);
+public record UpdatePayrollSettingsRequest(
+    int PayPeriodsPerYear, StateTaxMethod StateTaxMethod, decimal StateFlatRate,
+    string? EmployerEin, string? EmployerAddress, string? StateEmployerId,
+    decimal MatchPercent, int MatchGroups, IReadOnlyList<decimal> MatchCaps);
+
+public record W2Dto(
+    Guid Id, int TaxYear, Guid EmployeeId, string EmployeeName, string? SsnLast4,
+    decimal Wages, decimal FederalWithholding, decimal SocialSecurityWages, decimal SocialSecurityTax,
+    decimal MedicareWages, decimal MedicareTax, decimal Retirement401k, bool RetirementPlan, string? OtherTaxes,
+    string? StateCode, decimal StateWages, decimal StateWithholding, DateTime GeneratedUtc);
+public record W2BatchDto(int TaxYear, IReadOnlyList<W2Dto> Forms, IReadOnlyList<string> Warnings);
 
 /// <param name="Utilization">Billable hours ÷ total hours (0–1).</param>
 /// <param name="BillableValue">Billable hours × each employee's bill rate.</param>

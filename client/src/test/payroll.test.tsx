@@ -14,7 +14,22 @@ function signIn(role: 'Admin' | 'Viewer') {
   });
 }
 
-const employees = [{ id: 'e1', name: 'Pat Foreman', email: null, title: 'Foreman', hourlyRate: 40, billRate: 65, hireDate: '2024-01-01', isActive: true }];
+const tax = {
+  birthDate: null, ssnLast4: null, address: null, w4Version: 'Form2020OrLater', federalFilingStatus: 'Single', multipleJobs: false,
+  dependentsCredit: 0, otherIncome: 0, deductions: 0, extraWithholding: 0, federalAllowances: 0,
+  stateFilingStatus: 'Single', stateAllowances: 0, extraStateWithholding: 0, retirementDeferralType: 'None', retirementDeferralValue: 0,
+};
+const employees = [{ id: 'e1', name: 'Pat Foreman', email: null, title: 'Foreman', hourlyRate: 40, billRate: 65, hireDate: '2024-01-01', isActive: true,
+  tax, matchGroup: 1, matchCapPercent: 6, warnings: [] }];
+const settings = {
+  payPeriodsPerYear: 26, stateTaxMethod: 'Oregon', stateFlatRate: 0, employerEin: '12-3456789', employerAddress: '1 Main St', stateEmployerId: '123',
+  matchPercent: 100, matchGroups: 1, matchCaps: [6], members: [{ employeeId: 'e1', name: 'Pat Foreman', annualPay: 83200, group: 1, capPercent: 6 }],
+  otherTaxes: [], warnings: [],
+};
+const w2s = { taxYear: new Date().getFullYear() - 1, warnings: [], forms: [{
+  id: 'w1', taxYear: new Date().getFullYear() - 1, employeeId: 'e1', employeeName: 'Pat Foreman', ssnLast4: '1234', wages: 60000, federalWithholding: 5000,
+  socialSecurityWages: 63000, socialSecurityTax: 3906, medicareWages: 63000, medicareTax: 913.5, retirement401k: 3000, retirementPlan: true,
+  otherTaxes: 'OR STT 63.00', stateCode: 'OR', stateWages: 60000, stateWithholding: 4000, generatedUtc: '2026-01-31T00:00:00Z' }] };
 const estimates = [
   { id: 'j1', number: 12, clientName: 'Globex', status: 'Accepted', notes: 'Deck replacement' },
   { id: 'j2', number: 13, clientName: 'Initech', status: 'Sent', notes: null },
@@ -25,8 +40,12 @@ const timecard = {
 };
 const preview = {
   periodStart: '2026-03-02', periodEnd: '2026-03-15', payDate: '2026-03-20',
-  lines: [{ employeeId: 'e1', employeeName: 'Pat Foreman', hours: 8, billableHours: 8, directLabor: 320, indirectWages: 0, grossPay: 320 }],
+  lines: [{ employeeId: 'e1', employeeName: 'Pat Foreman', hours: 8, billableHours: 8, directLabor: 320, indirectWages: 0, grossPay: 320,
+    retirement: 16, employerMatch: 16, federalWithholding: 20.5, socialSecurityTax: 19.84, medicareTax: 4.64, stateWithholding: 12, otherTaxes: 2.24,
+    netPay: 244.78, employerTaxes: 24.48 }],
   totalHours: 8, billableHours: 8, directLabor: 320, indirectWages: 0, grossPay: 320,
+  retirement: 16, employerMatch: 16, employeeTaxes: 59.22, employerTaxes: 24.48, netPay: 244.78,
+  warnings: ['Pat Foreman: 401(k) deferral reduced from $40.00 to $16.00; the 2026 limit of $24,500.00 is reached.'],
 };
 
 function mockApi() {
@@ -37,7 +56,10 @@ function mockApi() {
       url.startsWith('/api/estimates') ? estimates :
       url.startsWith('/api/timecards') ? (method === 'POST' ? timecard : [timecard]) :
       url.startsWith('/api/payroll/preview') ? preview :
-      url.startsWith('/api/payroll/runs') ? (method === 'POST' ? { ...preview, id: 'r1', number: 1, journalEntryId: 'je1' } : []) : {};
+      url.startsWith('/api/payroll/runs') ? (method === 'POST' ? { ...preview, id: 'r1', number: 1, journalEntryId: 'je1', withholdingApplied: true } : []) :
+      url.startsWith('/api/payroll/settings') ? (method === 'PUT' ? { ...settings, ...JSON.parse(init!.body as string) } : settings) :
+      url.startsWith('/api/payroll/w2/') && method === 'POST' ? { ...w2s, warnings: ['Nora has no address on file.'] } :
+      url.startsWith('/api/payroll/w2/') ? w2s : {};
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -77,9 +99,12 @@ describe('Payroll page', () => {
 
     await user.click(await screen.findByRole('tab', { name: 'Payroll runs' }));
     await user.click(screen.getByRole('button', { name: 'Preview' }));
-    const run = await screen.findByRole('button', { name: 'Run payroll ($320.00)' });
+    const run = await screen.findByRole('button', { name: 'Run payroll (net pay $244.78)' });
     const previewRow = screen.getByRole('row', { name: /Pat Foreman/ });
-    expect(within(previewRow).getAllByText('$320.00')).toHaveLength(2); // direct labor and gross pay
+    expect(within(previewRow).getByText('$320.00')).toBeInTheDocument();   // gross
+    expect(within(previewRow).getByText('$20.50')).toBeInTheDocument();    // federal
+    expect(within(previewRow).getByText('$244.78')).toBeInTheDocument();   // net
+    expect(screen.getByRole('status')).toHaveTextContent('limit of $24,500.00 is reached'); // warned before running
     await user.click(run);
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/payroll/runs' && init?.method === 'POST')).toBe(true));
@@ -92,5 +117,78 @@ describe('Payroll page', () => {
     renderAt('/');
     await waitFor(() => expect(screen.getByText('Olivia Owner')).toBeInTheDocument());
     expect(screen.queryByRole('link', { name: 'Payroll' })).not.toBeInTheDocument();
+  });
+
+  it('edits an employee\'s W-4 and 401(k) election and shows limit warnings', async () => {
+    signIn('Admin');
+    const fetchMock = mockApi();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const body = url.startsWith('/api/employees') && init?.method === 'PUT'
+        ? { ...employees[0], ...JSON.parse(init.body as string), id: 'e1', matchGroup: 1, matchCapPercent: 6,
+            warnings: ['Pat Foreman: this election would defer about $33,280.00 a year, more than the 2026 limit of $24,500.00.'] }
+        : url.startsWith('/api/employees') ? employees : url.startsWith('/api/estimates') ? estimates : url.startsWith('/api/timecards') ? [] : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    renderAt('/payroll');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('tab', { name: 'Employees' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.selectOptions(screen.getByLabelText('W-4 version'), 'Form2019OrEarlier');
+    expect(screen.queryByRole('option', { name: 'Head of household' })).not.toBeInTheDocument(); // not on old forms
+    const allowances = screen.getByLabelText('Federal allowances');
+    await user.clear(allowances);
+    await user.type(allowances, '2');
+    await user.type(screen.getByLabelText('SSN last 4'), '12a34');
+    await user.selectOptions(screen.getByLabelText('401(k) deferral'), 'Percent');
+    const pct = screen.getByLabelText('401(k) amount');
+    await user.clear(pct);
+    await user.type(pct, '40');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(/more than the 2026 limit of \$24,500.00/)).toBeInTheDocument();
+    const put = fetchMock.mock.calls.find(([u, i]) => u.startsWith('/api/employees/e1') && i?.method === 'PUT')!;
+    expect(JSON.parse(put[1]!.body as string).tax).toMatchObject({
+      w4Version: 'Form2019OrEarlier', federalAllowances: 2, ssnLast4: '1234', retirementDeferralType: 'Percent', retirementDeferralValue: 40,
+    });
+  });
+
+  it('sets the match percent and a cap for each pay group', async () => {
+    signIn('Admin');
+    const fetchMock = mockApi();
+    renderAt('/payroll');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('tab', { name: 'Taxes & 401(k)' }));
+    const groups = await screen.findByLabelText('Pay groups');
+    await user.clear(groups);
+    await user.type(groups, '4');
+    expect(screen.getByLabelText('Cap for group 4')).toBeInTheDocument();
+    const top = screen.getByLabelText('Cap for group 4');
+    await user.clear(top);
+    await user.type(top, '3');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === '/api/payroll/settings' && i?.method === 'PUT')).toBe(true));
+    const put = fetchMock.mock.calls.find(([u, i]) => u === '/api/payroll/settings' && i?.method === 'PUT')!;
+    expect(JSON.parse(put[1]!.body as string)).toMatchObject({ matchPercent: 100, matchGroups: 4, matchCaps: [6, 6, 6, 3] });
+  });
+
+  it('generates and downloads W-2s', async () => {
+    signIn('Admin');
+    const fetchMock = mockApi();
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:w2'), revokeObjectURL: vi.fn() });
+    renderAt('/payroll');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('tab', { name: 'W-2s' }));
+    expect(await screen.findByRole('cell', { name: '$5,000.00' })).toBeInTheDocument(); // box 2
+    expect(screen.getByRole('cell', { name: '•••-••-1234' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Regenerate \d{4} W-2s/ }));
+    expect(await screen.findByText('Nora has no address on file.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Download W-2 for Pat Foreman' }));
+    const year = new Date().getFullYear() - 1;
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === `/api/payroll/w2/${year}/pdf?id=w1`)).toBe(true));
   });
 });

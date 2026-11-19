@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Domain.Sales;
 using MultiLedger.Domain.Tenancy;
 using MultiLedger.Infrastructure.Contracts;
@@ -319,6 +320,50 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
         foreach (var url in new[] { "/api/employees", "/api/timecards", "/api/payroll/runs", $"/api/payroll/hours?from={monday:yyyy-MM-dd}&to={monday:yyyy-MM-dd}" })
             Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Withholding_settings_and_w2s_over_http()
+    {
+        var (admin, reg) = await RegisterAsync();
+        var settings = await Ok<PayrollSettingsDto>(await admin.PutAsJsonAsync("/api/payroll/settings",
+            new UpdatePayrollSettingsRequest(26, StateTaxMethod.Oregon, 0, "12-3456789", "1 Main St, Portland, OR 97201", "123", 100, 2, [6, 4]), Json));
+        Assert.Equal([6m, 4m], settings.MatchCaps);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/payroll/settings",
+            new UpdatePayrollSettingsRequest(26, StateTaxMethod.Oregon, 0, "bad-ein", null, null, 100, 2, [6, 4]), Json)).StatusCode);
+        Assert.Equal(2, (await Ok<List<OtherTaxDto>>(await Post(admin, "/api/payroll/other-taxes/oregon", new { }))).Count);
+
+        var tax = new EmployeeTaxProfile(new DateOnly(1980, 5, 1), "4321", "9 Oak Ave, Portland, OR 97203", W4Version.Form2020OrLater,
+            FederalFilingStatus.MarriedFilingJointly, false, 2_200, 0, 0, 0, 0, StateFilingStatus.Married, 2, 0, DeferralType.Percent, 5);
+        var employee = await Ok<EmployeeDto>(await Post(admin, "/api/employees", new UpsertEmployeeRequest("Pat Foreman", null, "Foreman", 40m, 65m, new DateOnly(2024, 1, 1), true, tax)));
+        Assert.Equal((DeferralType.Percent, 5m, "4321"), (employee.Tax.RetirementDeferralType, employee.Tax.RetirementDeferralValue, employee.Tax.SsnLast4));
+        await Ok<TimecardDto>(await Post(admin, "/api/timecards", new UpsertTimecardRequest(employee.Id, new DateOnly(2025, 3, 3), 8, false, null, null)));
+        var run = await Ok<PayrollRunDto>(await Post(admin, "/api/payroll/runs", new PayrollPeriodRequest(new DateOnly(2025, 3, 3), new DateOnly(2025, 3, 16), new DateOnly(2025, 3, 21))));
+        Assert.Equal((320m, 16m), (run.GrossPay, run.Retirement));
+        Assert.True(run.NetPay < 320m);
+
+        var batch = await Ok<W2BatchDto>(await Post(admin, "/api/payroll/w2/2025", new { }));
+        Assert.Equal(304m, Assert.Single(batch.Forms).Wages);
+        var pdf = await admin.GetAsync("/api/payroll/w2/2025/pdf");
+        Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+
+        // Accountants can see payroll settings but not change them; viewers can't see payroll at all.
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("acct@w2.test", "Acct", Password, UserRole.Accountant)));
+        await Ok<UserDto>(await Post(admin, "/api/users", new CreateUserRequest("view@w2.test", "View", Password, UserRole.Viewer)));
+        async Task<HttpClient> As(string email)
+        {
+            var c = Anonymous();
+            var login = await Ok<AuthResponse>(await Post(c, "/api/auth/login", new LoginRequest(reg.Tenant.Slug, email, Password)));
+            c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+            return c;
+        }
+        var accountant = await As("acct@w2.test");
+        Assert.Equal(HttpStatusCode.OK, (await accountant.GetAsync("/api/payroll/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await accountant.PutAsJsonAsync("/api/payroll/settings", new UpdatePayrollSettingsRequest(26, StateTaxMethod.None, 0, null, null, null, 0, 1, [0]), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(accountant, "/api/payroll/w2/2025", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await accountant.GetAsync("/api/payroll/w2/2025/pdf")).StatusCode);
+        var viewer = await As("view@w2.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/payroll/w2/2025/pdf")).StatusCode);
     }
 
     [Fact]

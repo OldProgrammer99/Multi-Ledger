@@ -173,3 +173,11 @@ td input { min-width: 70px; }
 .report-option input { width: auto; margin-top: 0.2rem; }
 .report-option > span { display: flex; flex-direction: column; gap: 0.25rem; }
 .report-option .muted { font-size: 0.85rem; }
+
+/* Payroll withholding */
+.warnings { background: #fffaeb; border: 1px solid #fedf89; color: #93370d; border-radius: 8px; padding: 0.6rem 0.9rem; margin: 0.5rem 0 0.75rem; }
+.warnings ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+.warnings li { margin: 0.15rem 0; }
+.form-section { font-size: 0.9rem; margin: 1rem 0 0.5rem; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
+.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.warn-badge { background: #fffaeb; color: var(--warn); }

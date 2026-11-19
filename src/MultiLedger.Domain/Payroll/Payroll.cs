@@ -18,6 +18,81 @@ public class Employee : TenantEntity
     public DateOnly HireDate { get; set; }
     public bool IsActive { get; set; } = true;
 
+    // ---- W-2 details ----
+    /// <summary>Used for 401(k) catch-up eligibility (age 50+, and the higher limit at 60–63).</summary>
+    public DateOnly? BirthDate { get; set; }
+    /// <summary>Last four digits of the SSN only. Employee W-2 copies may show a truncated SSN; the full number is never stored.</summary>
+    public string? SsnLast4 { get; set; }
+    public string? Address { get; set; }
+
+    // ---- Federal Form W-4 ----
+    public W4Version W4Version { get; set; } = W4Version.Form2020OrLater;
+    public FederalFilingStatus FederalFilingStatus { get; set; } = FederalFilingStatus.Single;
+    /// <summary>Step 2 checkbox (multiple jobs or spouse works). 2020+ forms only.</summary>
+    public bool MultipleJobs { get; set; }
+    /// <summary>Step 3 annual credit for dependents. 2020+ forms only.</summary>
+    public decimal DependentsCredit { get; set; }
+    /// <summary>Step 4(a) annual other income. 2020+ forms only.</summary>
+    public decimal OtherIncome { get; set; }
+    /// <summary>Step 4(b) annual deductions. 2020+ forms only.</summary>
+    public decimal Deductions { get; set; }
+    /// <summary>Step 4(c) (or line 6 on older forms) extra federal withholding per pay period.</summary>
+    public decimal ExtraWithholding { get; set; }
+    /// <summary>Withholding allowances ("exemptions") on a 2019-or-earlier Form W-4.</summary>
+    public int FederalAllowances { get; set; }
+
+    // ---- State (Oregon Form OR-W-4) ----
+    public StateFilingStatus StateFilingStatus { get; set; } = StateFilingStatus.Single;
+    public int StateAllowances { get; set; }
+    public decimal ExtraStateWithholding { get; set; }
+
+    // ---- 401(k) ----
+    public DeferralType RetirementDeferralType { get; set; } = DeferralType.None;
+    /// <summary>Percent of gross pay (e.g. 6 = 6%) or a fixed dollar amount per pay period.</summary>
+    public decimal RetirementDeferralValue { get; set; }
+
+    public void SetTaxProfile(EmployeeTaxProfile p)
+    {
+        if (!Enum.IsDefined(p.W4Version) || !Enum.IsDefined(p.FederalFilingStatus) || !Enum.IsDefined(p.StateFilingStatus) || !Enum.IsDefined(p.RetirementDeferralType))
+            throw new DomainException("Choose a valid W-4 version, filing status and 401(k) deferral type.");
+        if (p.SsnLast4 is { Length: > 0 } ssn && (ssn.Length != 4 || !ssn.All(char.IsAsciiDigit)))
+            throw new DomainException("Enter only the last four digits of the Social Security number.");
+        if (p.W4Version == W4Version.Form2019OrEarlier && p.FederalFilingStatus == FederalFilingStatus.HeadOfHousehold)
+            throw new DomainException("Head of household isn't available on a 2019-or-earlier Form W-4; use single or married.");
+        if (p.FederalAllowances is < 0 or > 99 || p.StateAllowances is < 0 or > 99) throw new DomainException("Allowances must be between 0 and 99.");
+        foreach (var (amount, label) in new[] { (p.DependentsCredit, "Dependents credit"), (p.OtherIncome, "Other income"), (p.Deductions, "Deductions"),
+                     (p.ExtraWithholding, "Extra federal withholding"), (p.ExtraStateWithholding, "Extra state withholding"), (p.RetirementDeferralValue, "401(k) deferral") })
+        {
+            if (amount < 0 || amount > 1_000_000) throw new DomainException($"{label} must be between 0 and 1,000,000.");
+            if (Money.HasMoreThanTwoDecimals(amount)) throw new DomainException($"{label} cannot have more than two decimal places.");
+        }
+        if (p.RetirementDeferralType == DeferralType.Percent && p.RetirementDeferralValue > 100)
+            throw new DomainException("A 401(k) deferral percentage can't be more than 100%.");
+        if (p.BirthDate is { } b && (b > HireDate.AddYears(-14) || b.Year < 1900)) throw new DomainException("Enter a valid birth date.");
+        if (p.Address?.Length > 300) throw new DomainException("Address can be at most 300 characters.");
+
+        BirthDate = p.BirthDate;
+        SsnLast4 = string.IsNullOrWhiteSpace(p.SsnLast4) ? null : p.SsnLast4;
+        Address = string.IsNullOrWhiteSpace(p.Address) ? null : p.Address.Trim();
+        W4Version = p.W4Version;
+        FederalFilingStatus = p.FederalFilingStatus;
+        var modern = p.W4Version == W4Version.Form2020OrLater;
+        MultipleJobs = modern && p.MultipleJobs;
+        DependentsCredit = modern ? p.DependentsCredit : 0;
+        OtherIncome = modern ? p.OtherIncome : 0;
+        Deductions = modern ? p.Deductions : 0;
+        FederalAllowances = modern ? 0 : p.FederalAllowances;
+        ExtraWithholding = p.ExtraWithholding;
+        StateFilingStatus = p.StateFilingStatus;
+        StateAllowances = p.StateAllowances;
+        ExtraStateWithholding = p.ExtraStateWithholding;
+        RetirementDeferralType = p.RetirementDeferralType;
+        RetirementDeferralValue = p.RetirementDeferralType == DeferralType.None ? 0 : p.RetirementDeferralValue;
+    }
+
+    public EmployeeTaxProfile TaxProfile => new(BirthDate, SsnLast4, Address, W4Version, FederalFilingStatus, MultipleJobs, DependentsCredit, OtherIncome,
+        Deductions, ExtraWithholding, FederalAllowances, StateFilingStatus, StateAllowances, ExtraStateWithholding, RetirementDeferralType, RetirementDeferralValue);
+
     public void Set(string name, string? email, string title, decimal hourlyRate, decimal billRate, DateOnly hireDate, bool isActive)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 200) throw new DomainException("Employee name is required (max 200 characters).");

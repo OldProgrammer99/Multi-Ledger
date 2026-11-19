@@ -11,7 +11,8 @@ using MultiLedger.Infrastructure.Tenancy;
 
 namespace MultiLedger.Infrastructure.SampleData;
 
-public sealed record SampleDataOptions(string OrganizationSlug, int Months = 48, int Seed = 20261118)
+/// <param name="Replace">Delete the organization's existing business data first (see <see cref="SampleDataGenerator.ClearAsync"/>).</param>
+public sealed record SampleDataOptions(string OrganizationSlug, int Months = 48, int Seed = 20261118, bool Replace = false)
 {
     public const int MaxMonths = 120;
 }
@@ -19,7 +20,8 @@ public sealed record SampleDataOptions(string OrganizationSlug, int Months = 48,
 public sealed record SampleDataSummary(
     string Organization, DateOnly From, DateOnly To,
     int Clients, int Vendors, int Employees, int Estimates, int Accepted, int Rejected, int Pending,
-    int JobsCompleted, int JobsInProgress, int Invoices, int PurchaseOrders, int Payments, int Timecards, int PayrollRuns,
+    int JobsCompleted, int JobsInProgress, int Invoices, int PurchaseOrders, int Payments, int Timecards, int PayrollRuns, int W2Forms,
+    decimal TaxesWithheld, decimal Retirement401k, decimal EmployerMatch,
     decimal Revenue, decimal AverageJobMargin, decimal MinJobMargin, decimal MaxJobMargin,
     decimal AverageMaterialsShare, decimal AverageLaborShare, decimal Utilization, decimal LowestCash, decimal EndingCash);
 
@@ -35,7 +37,7 @@ public sealed record SampleDataSummary(
 /// </summary>
 public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions, TimeProvider clock)
 {
-    private const decimal OwnerInvestment = 125_000m;
+    private const decimal OwnerInvestment = 150_000m;
     private const decimal HoursPerDay = 8m;
     private const decimal TargetProfit = 0.30m;
     private const decimal AcceptRate = 0.75m;
@@ -62,6 +64,7 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
         }
         _tenant = new TenantContext();
         _tenant.SetTenant(tenantId);
+        if (options.Replace) await ClearAsync(ct);
         await EnsureEmptyAsync(ct);
 
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
@@ -85,10 +88,14 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
                 var dto = await s.Employees.CreateAsync(e, ct);
                 state.Employees.Add(new Crew(dto.Id, dto.HourlyRate, e.Title));
             }
+            // Payroll: Oregon withholding, biweekly; 401(k) match of 100% of deferrals, capped by pay group (thirds).
+            await s.PayrollSettings.UpdateAsync(new UpdatePayrollSettingsRequest(26, StateTaxMethod.Oregon, 0, "93-0000000",
+                "2200 SE Division St, Portland, OR 97202", "0000000-0", MatchPercent: 100, MatchGroups: 3, MatchCaps: [6, 5, 4]), ct);
+            await s.PayrollSettings.AddOregonTaxesAsync(ct);
             state.MaterialsAccountId = (await s.Db.Accounts.Where(a => a.Code == "5000").Select(a => (Guid?)a.Id).SingleOrDefaultAsync(ct))
                 ?? await s.Db.Accounts.Where(a => a.Type == AccountType.Expense).OrderBy(a => a.Code).Select(a => a.Id).FirstAsync(ct);
         }, ct);
-        state.AveragePayRate = state.Employees.Average(e => e.HourlyRate);
+        state.AveragePayRate = state.StartingPayRate = state.Employees.Average(e => e.HourlyRate);
         state.NextVendorCheck = 1001;
 
         // First payroll period starts on the first Monday on or after the start date.
@@ -102,6 +109,7 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
             var isPayDay = day == periodEnd.AddDays(5);
             await InSessionAsync(day, async s =>
             {
+                if (day is { Month: 1, Day: 1 }) await GiveRaisesAsync(s, state, ct);
                 await CreateEstimatesAsync(s, state, day, ct);
                 await DecideAsync(s, state, day, ct);
                 await PlacePurchaseOrdersAsync(s, state, day, ct);
@@ -110,6 +118,9 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
                 await CollectAsync(s, state, day, ct);
                 await PayVendorsAsync(s, state, day, ct);
                 if (isPayDay) await s.Payroll.RunAsync(new PayrollPeriodRequest(periodStart, periodEnd, day), ct);
+                if (day.Day == 15) await RemitPayrollLiabilitiesAsync(s, day, ct);
+                if (day is { Month: 1, Day: 31 } && await s.Db.PayrollRuns.AnyAsync(r => r.PayDate.Year == day.Year - 1, ct))
+                    state.W2Forms += (await s.W2s.GenerateAsync(day.Year - 1, ct)).Forms.Count;
             }, ct);
             if (isPayDay) periodStart = periodStart.AddDays(14);
         }
@@ -141,8 +152,10 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
 
     private Job PlanJob(State state)
     {
-        // Typical small-remodel price: median about $7,000, rarely above $35,000.
-        var price = Math.Round((decimal)Math.Clamp(7_000 * Math.Exp(Normal() * 0.55), 1_800, 40_000));
+        // Typical small-remodel price: median about $7,000 in the first year, rarely above $35,000. Prices rise with the
+        // crew's pay rates, so a job still takes about the same number of hours after raises.
+        var inflation = state.AveragePayRate / state.StartingPayRate;
+        var price = Math.Round((decimal)Math.Clamp(7_000 * Math.Exp(Normal() * 0.55), 1_800, 40_000) * inflation);
         var laborShare = Between(0.50m, 0.60m);
         var materialsShare = Math.Clamp(1m - TargetProfit - laborShare, 0.10m, 0.30m);
         var plannedHours = Math.Round(price * laborShare / state.AveragePayRate * 2, MidpointRounding.AwayFromZero) / 2;
@@ -318,12 +331,53 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
         }
     }
 
+    /// <summary>Annual raises of 2–5% each January (to the quarter dollar), so pay and W-2s differ from year to year.</summary>
+    private async Task GiveRaisesAsync(Session s, State state, CancellationToken ct)
+    {
+        for (var i = 0; i < state.Employees.Count; i++)
+        {
+            var crew = state.Employees[i];
+            var e = await s.Db.Employees.AsNoTracking().SingleAsync(x => x.Id == crew.EmployeeId, ct);
+            var pay = Math.Round(e.HourlyRate * Between(1.02m, 1.05m) * 4, MidpointRounding.AwayFromZero) / 4;
+            var bill = Math.Round(pay * (e.BillRate / e.HourlyRate) / 5, MidpointRounding.AwayFromZero) * 5;
+            await s.Employees.UpdateAsync(e.Id, new UpsertEmployeeRequest(e.Name, e.Email, e.Title, pay, bill, e.HireDate, e.IsActive), ct);
+            state.Employees[i] = crew with { HourlyRate = pay };
+        }
+        state.AveragePayRate = state.Employees.Average(e => e.HourlyRate);
+    }
+
+    /// <summary>
+    /// Pays last month's payroll liabilities on the 15th: federal deposit (income tax, Social Security, Medicare),
+    /// Oregon withholding, other employee taxes, and 401(k) contributions to the plan.
+    /// </summary>
+    private static async Task RemitPayrollLiabilitiesAsync(Session s, DateOnly day, CancellationToken ct)
+    {
+        var monthEnd = new DateOnly(day.Year, day.Month, 1).AddDays(-1);
+        foreach (var (tag, reference, memo) in new[]
+                 {
+                     (SystemAccountTag.FederalPayrollTaxesPayable, "EFTPS", "Federal tax deposit (Form 941)"),
+                     (SystemAccountTag.StatePayrollTaxesPayable, "Oregon DOR", "Oregon withholding (Form OQ)"),
+                     (SystemAccountTag.OtherPayrollTaxesPayable, "Oregon DOR", "Transit tax and Paid Leave Oregon"),
+                     (SystemAccountTag.RetirementPayable, "401(k) plan", "401(k) deferrals and match"),
+                 })
+        {
+            var account = await s.Db.Accounts.Where(a => a.SystemTag == tag).Select(a => (Guid?)a.Id).SingleOrDefaultAsync(ct);
+            if (account is null) continue;
+            var lines = await s.Db.JournalLines.Where(l => l.AccountId == account && l.JournalEntry!.Status == JournalStatus.Posted && l.JournalEntry.Date <= monthEnd)
+                .Select(l => new { l.Debit, l.Credit }).ToListAsync(ct);
+            var owed = lines.Sum(l => l.Credit - l.Debit);
+            if (owed <= 0) continue;
+            await s.Payments.RecordAsync(new RecordPaymentRequest(null, day, owed, PaymentMethod.BankTransfer, reference, null,
+                PaymentDirection.Outgoing, AccountId: account, Memo: $"{memo}, {monthEnd:MMMM yyyy}"), ct);
+        }
+    }
+
     // ------------------------------------------------------------------ results
 
     private async Task<SampleDataSummary> SummarizeAsync(string org, DateOnly from, DateOnly to, State state, CancellationToken ct)
     {
         await using var db = new AppDbContext(dbOptions, _tenant);
-        var payroll = new PayrollService(db, new JournalService(db, clock));
+        var payroll = new PayrollService(db, new JournalService(db, clock), _tenant);
         var costs = await payroll.JobCostsAsync(from, to, ct);
         var finished = costs.Where(c => c.Invoiced).ToList();
         var hours = await payroll.HoursSummaryAsync(from, to, ct);
@@ -339,14 +393,46 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
             state.ClientIds.Count, state.Vendors.Count, state.Employees.Count,
             state.Jobs.Count, state.Jobs.Count(j => j.Outcome is Outcome.Accepted or Outcome.Invoiced), state.Jobs.Count(j => j.Outcome == Outcome.Rejected),
             state.Jobs.Count(j => j.Outcome == Outcome.Pending),
-            finished.Count, costs.Count - finished.Count, state.Invoices, state.PurchaseOrders, state.Payments,
-            await db.Timecards.CountAsync(ct), await db.PayrollRuns.CountAsync(ct),
+            finished.Count, costs.Count - finished.Count, state.Invoices, state.PurchaseOrders, await db.Payments.CountAsync(ct),
+            await db.Timecards.CountAsync(ct), await db.PayrollRuns.CountAsync(ct), state.W2Forms,
+            (await db.PayrollRunLines.Select(l => new { l.FederalWithholding, l.SocialSecurityTax, l.MedicareTax, l.StateWithholding, l.OtherTaxes }).ToListAsync(ct))
+                .Sum(l => l.FederalWithholding + l.SocialSecurityTax + l.MedicareTax + l.StateWithholding + l.OtherTaxes),
+            (await db.PayrollRunLines.Select(l => l.Retirement).ToListAsync(ct)).Sum(),
+            (await db.PayrollRunLines.Select(l => l.EmployerMatch).ToListAsync(ct)).Sum(),
             finished.Sum(c => c.Price),
             finished.Count == 0 ? 0 : Math.Round(finished.Average(c => c.Margin), 4),
             finished.Count == 0 ? 0 : finished.Min(c => c.Margin), finished.Count == 0 ? 0 : finished.Max(c => c.Margin),
             finished.Count == 0 ? 0 : Math.Round(finished.Average(c => c.Materials / c.Price), 4),
             finished.Count == 0 ? 0 : Math.Round(finished.Average(c => c.Labor / c.Price), 4),
             hours.Utilization, lowest == decimal.MaxValue ? 0 : lowest, running);
+    }
+
+    /// <summary>
+    /// Deletes the organization's business data so sample data can be regenerated: W-2s, payroll, timecards,
+    /// payments, invoices, purchase orders, estimates, journal entries, employees, other payroll taxes, and the
+    /// sample clients and vendors (those with example.com/.net/.org email addresses). Users, the chart of accounts,
+    /// settings, and clients and vendors entered by people are kept.
+    /// </summary>
+    private async Task ClearAsync(CancellationToken ct)
+    {
+        await using var db = new AppDbContext(dbOptions, _tenant);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Children before parents; the tenant query filter limits every delete to this organization.
+        await db.W2Forms.ExecuteDeleteAsync(ct);
+        await db.PayrollRunLines.ExecuteDeleteAsync(ct);
+        await db.Timecards.ExecuteDeleteAsync(ct);
+        await db.PayrollRuns.ExecuteDeleteAsync(ct);
+        await db.Payments.ExecuteDeleteAsync(ct);
+        await db.Invoices.ExecuteDeleteAsync(ct);
+        await db.PurchaseOrders.ExecuteDeleteAsync(ct);
+        await db.Estimates.ExecuteDeleteAsync(ct);
+        await db.JournalLines.ExecuteDeleteAsync(ct);
+        await db.JournalEntries.ExecuteDeleteAsync(ct);
+        await db.Employees.ExecuteDeleteAsync(ct);
+        await db.OtherPayrollTaxes.ExecuteDeleteAsync(ct);
+        await db.Clients.Where(c => c.Email != null && (c.Email.EndsWith("example.com") || c.Email.EndsWith("example.net") || c.Email.EndsWith("example.org"))).ExecuteDeleteAsync(ct);
+        await db.Vendors.Where(v => v.Email != null && v.Email.EndsWith(".example.com")).ExecuteDeleteAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     // ------------------------------------------------------------------ plumbing
@@ -415,12 +501,14 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
             Journal = new JournalService(db, clock);
             Clients = new ClientService(db);
             Vendors = new VendorService(db);
-            Employees = new EmployeeService(db);
+            Employees = new EmployeeService(db, tenant, clock);
             Estimates = new EstimateService(db, clock);
             Invoices = new InvoiceService(db, Journal);
             PurchaseOrders = new PurchaseOrderService(db);
             Payments = new PaymentService(db, Journal, new SimulatedPaymentGateway(), tenant);
-            Payroll = new PayrollService(db, Journal);
+            Payroll = new PayrollService(db, Journal, tenant);
+            PayrollSettings = new PayrollSettingsService(db, tenant, clock);
+            W2s = new W2Service(db, tenant, clock);
         }
 
         public AppDbContext Db { get; }
@@ -433,6 +521,8 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
         public PurchaseOrderService PurchaseOrders { get; }
         public PaymentService Payments { get; }
         public PayrollService Payroll { get; }
+        public PayrollSettingsService PayrollSettings { get; }
+        public W2Service W2s { get; }
     }
 
     private enum Outcome { Pending, Accepted, Rejected, Invoiced }
@@ -477,7 +567,7 @@ public sealed class SampleDataGenerator(DbContextOptions<AppDbContext> dbOptions
         public readonly Agenda<(Guid InvoiceId, decimal Amount)> ClientPayments = new();
         public readonly Agenda<(Guid PoId, int Number, decimal Total)> VendorPayments = new();
         public Guid MaterialsAccountId;
-        public decimal AveragePayRate, AcceptCarry;
-        public int NextVendorCheck, Invoices, PurchaseOrders, Payments;
+        public decimal AveragePayRate, StartingPayRate, AcceptCarry;
+        public int NextVendorCheck, Invoices, PurchaseOrders, Payments, W2Forms;
     }
 }

@@ -41,6 +41,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
     public DbSet<Employee> Employees => Set<Employee>();
     public DbSet<Timecard> Timecards => Set<Timecard>();
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
+    public DbSet<PayrollRunLine> PayrollRunLines => Set<PayrollRunLine>();
+    public DbSet<OtherPayrollTax> OtherPayrollTaxes => Set<OtherPayrollTax>();
+    public DbSet<W2Form> W2Forms => Set<W2Form>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -55,6 +58,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.HasIndex(t => t.Slug).IsUnique();
             e.Property(t => t.Name).HasMaxLength(200).IsRequired();
             e.Property(t => t.Slug).HasMaxLength(40).IsRequired();
+            e.Property(t => t.EmployerEin).HasMaxLength(20);
+            e.Property(t => t.EmployerAddress).HasMaxLength(300);
+            e.Property(t => t.StateEmployerId).HasMaxLength(30);
+            e.Property(t => t.RetirementMatchCaps).HasMaxLength(200).IsRequired();
         });
 
         b.Entity<User>(e =>
@@ -164,6 +171,42 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.Title).HasMaxLength(100).IsRequired();
             e.Property(x => x.Email).HasMaxLength(256);
+            e.Property(x => x.SsnLast4).HasMaxLength(4);
+            e.Property(x => x.Address).HasMaxLength(300);
+            e.Ignore(x => x.TaxProfile);
+        });
+
+        b.Entity<PayrollRunLine>(e =>
+        {
+            e.HasIndex(x => new { x.TenantId, x.PayrollRunId });
+            e.HasIndex(x => new { x.TenantId, x.EmployeeId });
+            e.Property(x => x.OtherTaxDetail).HasMaxLength(500);
+            e.HasOne<PayrollRun>().WithMany().HasForeignKey(x => x.PayrollRunId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            e.Ignore(x => x.EmployeeDeductions);
+            e.Ignore(x => x.EmployerTaxes);
+        });
+
+        b.Entity<OtherPayrollTax>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.W2Label).HasMaxLength(12).IsRequired();
+            e.Property(x => x.RatePercent).HasPrecision(9, 4);
+        });
+
+        b.Entity<W2Form>(e =>
+        {
+            e.HasIndex(x => new { x.TenantId, x.TaxYear, x.EmployeeId }).IsUnique();
+            e.Property(x => x.EmployeeName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.EmployerName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.EmployeeAddress).HasMaxLength(300);
+            e.Property(x => x.EmployerAddress).HasMaxLength(300);
+            e.Property(x => x.SsnLast4).HasMaxLength(4);
+            e.Property(x => x.EmployerEin).HasMaxLength(20);
+            e.Property(x => x.StateCode).HasMaxLength(2);
+            e.Property(x => x.StateEmployerId).HasMaxLength(30);
+            e.Property(x => x.OtherTaxes).HasMaxLength(500);
+            e.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<Timecard>(e =>

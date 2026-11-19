@@ -101,9 +101,26 @@ Shared database, shared schema, with a `TenantId` on every tenant-owned row. Iso
 - **Payroll:**
   - Hourly employees each have a pay rate (cost) and a bill rate (value of a billable hour).
   - Timecards record hours per employee per day. Billable time is charged to a job (an accepted estimate). Each timecard keeps the pay rate in effect when it was entered.
-  - A payroll run pays gross wages for all unpaid time through the end of its period, so late entries are paid in the next run. It posts Dr 5100 Direct Labor (billable) / Dr 6100 Wages Expense (non-billable) / Cr Cash. Paid time is locked.
+  - A payroll run pays all unpaid time through the end of its period, so late entries are paid in the next run. Paid time is locked.
+  - **Withholding** (`PayrollCalculator`, tables in `TaxTables`, 2026). Each item is built into the code as a rule:
+    - **Federal income tax:** IRS Pub 15-T percentage method for automated payroll. 2020+ W-4s use filing status, the Step 2 checkbox, the Step 3 credit and Step 4 adjustments. 2019-and-earlier W-4s use allowances at $4,300 each (the computational bridge).
+    - **Social Security:** 6.2% on wages up to $184,500.
+    - **Medicare:** 1.45%, plus 0.9% on wages over $200,000.
+    - **State income tax:** Oregon's published formula (150-206-436: allowances, federal-tax subtraction and phase-outs), a flat rate for other states, or none.
+    - **Other employee taxes:** configurable percentages with optional wage bases, for example the Oregon transit tax (0.1%) and Paid Leave Oregon (0.6%).
+    - **Other years:** if a year's tables aren't built in, the nearest year's are used and payroll warns.
+  - **401(k):** each employee defers a percent of pay or a fixed amount per pay period.
+    - **Deferral limits:** deferrals stop at the 2026 limit of $24,500, plus catch-up of $8,000 at age 50+ or $11,250 at ages 60–63.
+    - **Match:** the employer matches a percent of deferrals, capped by **pay group**. Employees are ranked by full-time annual pay into any number of equal groups (quartiles, quintiles, …), each with its own cap as a percent of pay.
+    - **Other limits:** the match respects the $72,000 limit on total contributions and the $360,000 compensation limit.
+    - **Warnings:** shown when an election would exceed a limit (on the employee and in settings), when payroll reduces a deferral or match, when catch-up must be Roth, and when higher-paid groups get bigger caps (nondiscrimination risk).
+  - **Posting:**
+    - Debits: 5100 Direct Labor and 6100 Wages Expense (gross pay), 6150 Payroll Tax Expense (employer FICA), 6160 401(k) Match Expense.
+    - Credits: Cash (net pay), 2310 Federal Payroll Taxes Payable, 2320 State Withholding Payable, 2330 Other Payroll Taxes Payable, 2340 401(k) Contributions Payable.
+    - To pay the liabilities, record outgoing payments charged to those accounts.
+  - **W-2s** are generated per tax year from the paychecks dated in that year and stored; regenerating replaces them. PDFs are substitute employee copies (B, C, 2) with the SSN truncated. Only the last four SSN digits are ever stored. Copy A must be filed with the SSA separately.
   - The Payroll page also shows billable hours and utilization per employee, and job costs: price against purchase orders and labor.
-  - Payroll is visible to admins and accountants only.
+  - Payroll is visible to admins and accountants only. Payroll settings and W-2 generation are admin-only.
 - **Roles:**
   - Admin: everything, including users. Limited to 100 users per tenant; the last active admin is protected.
   - Accountant: read/write, exports and payroll.
@@ -189,7 +206,7 @@ It runs through the app's own services on a simulated clock, so the books balanc
 ```bash
 cd /opt/multiledger && bash scripts/backup.sh
 docker compose stop multiledger
-docker compose run --rm --no-deps multiledger seed-sample-data --org <organization-id> [--months 48] [--seed 20261118]
+docker compose run --rm --no-deps multiledger seed-sample-data --org <organization-id> [--months 48] [--seed 20261118] [--replace]
 docker compose start multiledger
 ```
 

@@ -1,4 +1,5 @@
 using MultiLedger.Domain.Common;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Infrastructure.Contracts;
 
 namespace MultiLedger.Infrastructure.SampleData;
@@ -125,17 +126,40 @@ internal static class SampleNames
         }
     }
 
+    /// <summary>
+    /// A deliberate mix of W-4s (both versions, every filing status, 0–3 allowances, dependents credits, the multiple-jobs
+    /// box, extra withholding) and 401(k) elections (percent and fixed dollars, including catch-up ages), one per role.
+    /// </summary>
+    private static readonly (W4Version W4, FederalFilingStatus Status, bool MultipleJobs, decimal Dependents, int Allowances, decimal Extra,
+        StateFilingStatus State, int StateAllowances, DeferralType Deferral, decimal DeferralValue, int MinAge, int MaxAge)[] TaxSetups =
+    [
+        (W4Version.Form2020OrLater, FederalFilingStatus.MarriedFilingJointly, false, 4_400, 0, 0, StateFilingStatus.Married, 3, DeferralType.Percent, 6, 58, 62),
+        (W4Version.Form2019OrEarlier, FederalFilingStatus.Single, false, 0, 2, 10, StateFilingStatus.Single, 2, DeferralType.Percent, 4, 35, 45),
+        (W4Version.Form2020OrLater, FederalFilingStatus.HeadOfHousehold, false, 2_200, 0, 0, StateFilingStatus.Single, 1, DeferralType.FixedAmount, 100, 30, 40),
+        (W4Version.Form2020OrLater, FederalFilingStatus.MarriedFilingJointly, true, 0, 0, 20, StateFilingStatus.Married, 2, DeferralType.None, 0, 28, 38),
+        (W4Version.Form2020OrLater, FederalFilingStatus.Single, false, 0, 0, 0, StateFilingStatus.Single, 0, DeferralType.Percent, 3, 22, 30),
+        (W4Version.Form2019OrEarlier, FederalFilingStatus.Single, false, 0, 0, 0, StateFilingStatus.Single, 1, DeferralType.None, 0, 18, 21),
+    ];
+
     public static IEnumerable<UpsertEmployeeRequest> Employees(Random rng, DateOnly firstWorkday)
     {
         var used = new HashSet<string>();
-        foreach (var (title, minPay, maxPay) in Roles)
+        var year = firstWorkday.Year;
+        foreach (var ((title, minPay, maxPay), tax) in Roles.Zip(TaxSetups))
         {
             string first, last;
             do { first = First[rng.Next(First.Length)]; last = Last[rng.Next(Last.Length)]; } while (!used.Add(first) || !used.Add(last));
             var pay = Math.Round((minPay + (maxPay - minPay) * (decimal)rng.NextDouble()) * 4, MidpointRounding.AwayFromZero) / 4; // to the quarter
             var bill = Math.Round(pay * (1.55m + 0.15m * (decimal)rng.NextDouble()) / 5, MidpointRounding.AwayFromZero) * 5;
+            var (city, zip) = Cities[rng.Next(Cities.Length)];
+            var birth = new DateOnly(year - rng.Next(tax.MinAge, tax.MaxAge + 1), rng.Next(1, 13), rng.Next(1, 29));
+            var profile = new EmployeeTaxProfile(birth, $"{rng.Next(1, 10000):0000}",
+                $"{rng.Next(100, 9999)} {(rng.Next(2) == 0 ? "SE" : "N")} {Streets[rng.Next(Streets.Length)]} {Suffixes[rng.Next(Suffixes.Length)]}, {city}, OR {zip}{rng.Next(10, 99)}",
+                tax.W4, tax.Status, tax.MultipleJobs, tax.Dependents, 0, 0, tax.Extra, tax.Allowances, tax.State, tax.StateAllowances, 0, tax.Deferral, tax.DeferralValue);
+            var hired = firstWorkday.AddDays(-rng.Next(30, 1500));
+            if (hired < birth.AddYears(16)) hired = birth.AddYears(16); // everyone is at least 18 when the history starts
             yield return new UpsertEmployeeRequest($"{first} {last}", $"{first.ToLowerInvariant()}.{last.ToLowerInvariant()}@example.com", title,
-                pay, bill, firstWorkday.AddDays(-rng.Next(30, 1500)));
+                pay, bill, hired, true, profile);
         }
     }
 

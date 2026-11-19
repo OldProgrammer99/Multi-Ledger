@@ -5,10 +5,14 @@ import NumberInput from '../components/NumberInput';
 import { ErrorBanner, Field, Loading, PageHeader, Panel } from '../components/ui';
 import { addDaysIso, formatDate, formatMoney, todayIso } from '../format';
 import { useAction, useAsync } from '../hooks';
-import type { EmployeeDto, EstimateDto, HoursSummaryDto, JobCostDto, PayrollPreviewDto, PayrollRunDto, TimecardDto } from '../types';
+import { Employees, PayrollRuns, TaxSetup, W2Forms } from './PayrollWithholding';
+import type { EmployeeDto, EstimateDto, HoursSummaryDto, JobCostDto, TimecardDto } from '../types';
 
-type Tab = 'timecards' | 'hours' | 'jobs' | 'runs' | 'employees';
-const tabs: [Tab, string][] = [['timecards', 'Timecards'], ['hours', 'Billable hours'], ['jobs', 'Job costs'], ['runs', 'Payroll runs'], ['employees', 'Employees']];
+type Tab = 'timecards' | 'hours' | 'jobs' | 'runs' | 'employees' | 'setup' | 'w2';
+const tabs: [Tab, string][] = [
+  ['timecards', 'Timecards'], ['hours', 'Billable hours'], ['jobs', 'Job costs'], ['runs', 'Payroll runs'],
+  ['employees', 'Employees'], ['setup', 'Taxes & 401(k)'], ['w2', 'W-2s'],
+];
 
 const hours = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = (n: number) => `${(n * 100).toFixed(1)}%`;
@@ -38,6 +42,8 @@ export default function PayrollPage() {
       {tab === 'jobs' && <JobCosts />}
       {tab === 'runs' && <PayrollRuns />}
       {tab === 'employees' && <Employees />}
+      {tab === 'setup' && <TaxSetup />}
+      {tab === 'w2' && <W2Forms />}
     </>
   );
 }
@@ -208,135 +214,6 @@ function JobCosts() {
               </tr>
             ))}
             {jobs.data?.length === 0 && <tr><td colSpan={10} className="muted">No jobs in this range.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
-  );
-}
-
-function PayrollRuns() {
-  const runs = useAsync(() => api.get<PayrollRunDto[]>('/payroll/runs'));
-  const last = runs.data?.[0];
-  const defaultStart = last ? addDaysIso(last.periodEnd, 1) : mondayOf(addDaysIso(todayIso(), -14));
-  const [period, setPeriod] = useState<{ periodStart: string; periodEnd: string; payDate: string } | null>(null);
-  const p = period ?? { periodStart: defaultStart, periodEnd: addDaysIso(defaultStart, 13), payDate: addDaysIso(defaultStart, 18) };
-  const [preview, setPreview] = useState<PayrollPreviewDto | null>(null);
-  const action = useAction();
-  const change = (next: typeof p) => { setPeriod(next); setPreview(null); };
-
-  const doPreview = () => void action.run(async () => setPreview(await api.post<PayrollPreviewDto>('/payroll/preview', p)));
-  const run = () => void action.run(async () => { await api.post<PayrollRunDto>('/payroll/runs', p); setPreview(null); setPeriod(null); runs.reload(); });
-
-  return (
-    <>
-      <Panel title="Run payroll">
-        <p className="muted">Pays gross wages for all unpaid time on or before the end of the period. Billable time posts to Direct Labor, other time to Wages Expense, paid from Cash.</p>
-        <div className="inline" style={{ marginBottom: '0.75rem' }}>
-          <label className="muted">Period start <input type="date" value={p.periodStart} onChange={(e) => change({ ...p, periodStart: e.target.value })} style={{ width: 160 }} /></label>
-          <label className="muted">Period end <input type="date" value={p.periodEnd} onChange={(e) => change({ ...p, periodEnd: e.target.value })} style={{ width: 160 }} /></label>
-          <label className="muted">Pay date <input type="date" value={p.payDate} onChange={(e) => change({ ...p, payDate: e.target.value })} style={{ width: 160 }} /></label>
-          <button className="secondary" onClick={doPreview} disabled={action.busy}>Preview</button>
-        </div>
-        <ErrorBanner message={action.error} />
-        {preview && (
-          <>
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Employee</th><th className="num">Hours</th><th className="num">Billable</th><th className="num">Direct labor</th><th className="num">Other wages</th><th className="num">Gross pay</th></tr></thead>
-                <tbody>
-                  {preview.lines.map((l) => (
-                    <tr key={l.employeeId}><td>{l.employeeName}</td><td className="num">{hours(l.hours)}</td><td className="num">{hours(l.billableHours)}</td>
-                      <td className="num">{formatMoney(l.directLabor)}</td><td className="num">{formatMoney(l.indirectWages)}</td><td className="num">{formatMoney(l.grossPay)}</td></tr>
-                  ))}
-                  {preview.lines.length === 0 && <tr><td colSpan={6} className="muted">No unpaid time through the end of this period.</td></tr>}
-                </tbody>
-                <tfoot><tr><th>Total</th><th className="num">{hours(preview.totalHours)}</th><th className="num">{hours(preview.billableHours)}</th>
-                  <th className="num">{formatMoney(preview.directLabor)}</th><th className="num">{formatMoney(preview.indirectWages)}</th><th className="num">{formatMoney(preview.grossPay)}</th></tr></tfoot>
-              </table>
-            </div>
-            <div className="form-actions">
-              <button onClick={run} disabled={action.busy || preview.lines.length === 0}>Run payroll ({formatMoney(preview.grossPay)})</button>
-            </div>
-          </>
-        )}
-      </Panel>
-      <Panel title="Payroll history">
-        <ErrorBanner message={runs.error} />
-        <Loading show={runs.loading && !runs.data} />
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>#</th><th>Period</th><th>Paid</th><th className="num">Hours</th><th className="num">Billable</th><th className="num">Direct labor</th><th className="num">Other wages</th><th className="num">Gross pay</th></tr></thead>
-            <tbody>
-              {runs.data?.map((r) => (
-                <tr key={r.id}><td>{r.number}</td><td>{formatDate(r.periodStart)} – {formatDate(r.periodEnd)}</td><td>{formatDate(r.payDate)}</td>
-                  <td className="num">{hours(r.totalHours)}</td><td className="num">{hours(r.billableHours)}</td><td className="num">{formatMoney(r.directLabor)}</td>
-                  <td className="num">{formatMoney(r.indirectWages)}</td><td className="num">{formatMoney(r.grossPay)}</td></tr>
-              ))}
-              {runs.data?.length === 0 && <tr><td colSpan={8} className="muted">No payroll has been run yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-    </>
-  );
-}
-
-function Employees() {
-  const list = useAsync(() => api.get<EmployeeDto[]>('/employees'));
-  const blank = { name: '', email: '', title: '', hourlyRate: 0, billRate: 0, hireDate: todayIso(), isActive: true };
-  const [editing, setEditing] = useState<string | null>(null);
-  const [form, setForm] = useState(blank);
-  const action = useAction();
-
-  const edit = (e: EmployeeDto) => {
-    setEditing(e.id);
-    setForm({ name: e.name, email: e.email ?? '', title: e.title, hourlyRate: e.hourlyRate, billRate: e.billRate, hireDate: e.hireDate, isActive: e.isActive });
-  };
-  const save = async (ev: FormEvent) => {
-    ev.preventDefault();
-    const body = { ...form, email: form.email || null };
-    const ok = await action.run(() => (editing && editing !== 'new' ? api.put(`/employees/${editing}`, body) : api.post('/employees', body)));
-    if (ok) { setEditing(null); setForm(blank); list.reload(); }
-  };
-
-  return (
-    <Panel title="Employees">
-      {editing === null && <div className="form-actions" style={{ marginTop: 0, marginBottom: '0.75rem' }}><button onClick={() => { setEditing('new'); setForm(blank); }}>Add employee</button></div>}
-      {editing !== null && (
-        <form onSubmit={(e) => void save(e)} style={{ marginBottom: '1rem' }}>
-          <div className="form-grid">
-            <Field label="Name"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={200} /></Field>
-            <Field label="Title"><input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={100} /></Field>
-            <Field label="Email (optional)"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-            <Field label="Pay rate ($/hr)"><NumberInput min="0.01" step="0.01" value={form.hourlyRate} onValueChange={(v) => setForm({ ...form, hourlyRate: v })} required aria-label="Pay rate" /></Field>
-            <Field label="Bill rate ($/hr)"><NumberInput min="0.01" step="0.01" value={form.billRate} onValueChange={(v) => setForm({ ...form, billRate: v })} required aria-label="Bill rate" /></Field>
-            <Field label="Hire date"><input type="date" value={form.hireDate} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} required /></Field>
-            <label className="field" style={{ justifyContent: 'flex-end' }}>
-              <span>Active</span>
-              <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} style={{ width: 'auto' }} aria-label="Active" />
-            </label>
-          </div>
-          <ErrorBanner message={action.error} />
-          <div className="form-actions">
-            <button type="submit" disabled={action.busy}>{editing === 'new' ? 'Add employee' : 'Save'}</button>
-            <button type="button" className="secondary" onClick={() => setEditing(null)}>Cancel</button>
-          </div>
-        </form>
-      )}
-      <ErrorBanner message={list.error} />
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Name</th><th>Title</th><th className="num">Pay rate</th><th className="num">Bill rate</th><th>Hired</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {list.data?.map((e) => (
-              <tr key={e.id}>
-                <td>{e.name}</td><td>{e.title}</td><td className="num">{formatMoney(e.hourlyRate)}</td><td className="num">{formatMoney(e.billRate)}</td>
-                <td>{formatDate(e.hireDate)}</td><td>{e.isActive ? 'Active' : 'Inactive'}</td>
-                <td><button className="link" onClick={() => edit(e)}>Edit</button></td>
-              </tr>
-            ))}
-            {list.data?.length === 0 && <tr><td colSpan={7} className="muted">No employees yet.</td></tr>}
           </tbody>
         </table>
       </div>

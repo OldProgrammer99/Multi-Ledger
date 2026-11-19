@@ -12,38 +12,60 @@ namespace MultiLedger.Infrastructure.Data;
 /// </summary>
 public static partial class SchemaUpgrades
 {
-    /// <param name="Default">SQL literal used to fill the column for existing rows.</param>
-    public sealed record AddColumn(string Table, string Column, string SqliteType, string SqlServerType, string Default);
+    /// <param name="SqliteDefault">SQL literal that fills the column for existing rows; null makes the column nullable.</param>
+    /// <param name="SqlServerDefault">SQL Server literal, if different from the SQLite one.</param>
+    public sealed record AddColumn(string Table, string Column, string SqliteType, string SqlServerType, string? SqliteDefault, string? SqlServerDefault = null);
+
+    private static AddColumn Int(string table, string column, int value) => new(table, column, "INTEGER", "int", $"{value}", $"{value}");
+    private static AddColumn Bool(string table, string column) => new(table, column, "INTEGER", "bit", "0", "0");
+    private static AddColumn Money(string table, string column) => new(table, column, "TEXT", "decimal(18,2)", "'0'", "0");
+    private static AddColumn Text(string table, string column, int length) => new(table, column, "TEXT", $"nvarchar({length})", null);
 
     /// <summary>Columns added to existing tables, oldest first.</summary>
     public static readonly IReadOnlyList<AddColumn> Columns =
     [
-        new("Tenants", "CheckPaperColor", "INTEGER", "int", "1"), // CheckPaperColor.Blue
+        new("Tenants", "CheckPaperColor", "INTEGER", "int", "1", "1"), // CheckPaperColor.Blue
+        // Payroll withholding and 401(k)
+        Int("Tenants", "PayPeriodsPerYear", 26),
+        Int("Tenants", "StateTaxMethod", 1), // Oregon
+        Money("Tenants", "StateFlatRate"),
+        Text("Tenants", "EmployerEin", 20),
+        Text("Tenants", "EmployerAddress", 300),
+        Text("Tenants", "StateEmployerId", 30),
+        Money("Tenants", "RetirementMatchPercent"),
+        Int("Tenants", "RetirementMatchGroups", 1),
+        new("Tenants", "RetirementMatchCaps", "TEXT", "nvarchar(200)", "'0'", "'0'"),
+        new("Employees", "BirthDate", "TEXT", "date", null),
+        Text("Employees", "SsnLast4", 4),
+        Text("Employees", "Address", 300),
+        Int("Employees", "W4Version", 1),
+        Int("Employees", "FederalFilingStatus", 1),
+        Bool("Employees", "MultipleJobs"),
+        Money("Employees", "DependentsCredit"),
+        Money("Employees", "OtherIncome"),
+        Money("Employees", "Deductions"),
+        Money("Employees", "ExtraWithholding"),
+        Int("Employees", "FederalAllowances", 0),
+        Int("Employees", "StateFilingStatus", 1),
+        Int("Employees", "StateAllowances", 0),
+        Money("Employees", "ExtraStateWithholding"),
+        Int("Employees", "RetirementDeferralType", 0),
+        Money("Employees", "RetirementDeferralValue"),
     ];
 
     /// <summary>
     /// Tables added after release. Their CREATE TABLE and CREATE INDEX statements are taken from the
     /// provider's own script for the current model, so they always match the EF mapping exactly.
     /// </summary>
-    public static readonly IReadOnlyList<string> Tables = ["Employees", "PayrollRuns", "Timecards"];
+    public static readonly IReadOnlyList<string> Tables = ["Employees", "PayrollRuns", "Timecards", "OtherPayrollTaxes", "PayrollRunLines", "W2Forms"];
 
-    /// <summary>Applies any missing upgrades. Returns what was added ("Table" or "Table.Column").</summary>
+    /// <summary>
+    /// Applies any missing upgrades. Returns what was added ("Table" or "Table.Column"). Missing tables are created
+    /// first, from the current model, so they already have every column; then columns are added to older tables.
+    /// </summary>
     public static async Task<IReadOnlyList<string>> ApplyAsync(AppDbContext db, CancellationToken ct = default)
     {
         var added = new List<string>();
-        foreach (var c in Columns)
-        {
-            if (await ColumnExistsAsync(db, c, ct)) continue;
-            // DDL can't take parameters for identifiers; every value here comes from the constant list above.
-            var ddl = db.Database.IsSqlite()
-                ? $"ALTER TABLE \"{c.Table}\" ADD COLUMN \"{c.Column}\" {c.SqliteType} NOT NULL DEFAULT {c.Default}"
-                : db.Database.IsSqlServer()
-                    ? $"ALTER TABLE [{c.Table}] ADD [{c.Column}] {c.SqlServerType} NOT NULL CONSTRAINT [DF_{c.Table}_{c.Column}] DEFAULT {c.Default}"
-                    : throw new InvalidOperationException($"No schema upgrade is defined for provider {db.Database.ProviderName}.");
-            await db.Database.ExecuteSqlRawAsync(ddl, ct);
-            added.Add($"{c.Table}.{c.Column}");
-        }
-
         var missing = new List<string>();
         foreach (var table in Tables)
             if (!await TableExistsAsync(db, table, ct)) missing.Add(table);
@@ -53,6 +75,20 @@ public static partial class SchemaUpgrades
             foreach (var statement in CreateStatementsFor(db.Database.GenerateCreateScript(), missing))
                 await db.Database.ExecuteSqlRawAsync(statement, ct);
             added.AddRange(missing);
+        }
+
+        foreach (var c in Columns)
+        {
+            if (await ColumnExistsAsync(db, c, ct)) continue;
+            // DDL can't take parameters for identifiers; every value here comes from the constant list above.
+            var sqlServerDefault = c.SqlServerDefault ?? c.SqliteDefault;
+            var ddl = db.Database.IsSqlite()
+                ? $"ALTER TABLE \"{c.Table}\" ADD COLUMN \"{c.Column}\" {c.SqliteType}" + (c.SqliteDefault is null ? " NULL" : $" NOT NULL DEFAULT {c.SqliteDefault}")
+                : db.Database.IsSqlServer()
+                    ? $"ALTER TABLE [{c.Table}] ADD [{c.Column}] {c.SqlServerType}" + (sqlServerDefault is null ? " NULL" : $" NOT NULL CONSTRAINT [DF_{c.Table}_{c.Column}] DEFAULT {sqlServerDefault}")
+                    : throw new InvalidOperationException($"No schema upgrade is defined for provider {db.Database.ProviderName}.");
+            await db.Database.ExecuteSqlRawAsync(ddl, ct);
+            added.Add($"{c.Table}.{c.Column}");
         }
         return added;
     }

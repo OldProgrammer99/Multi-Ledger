@@ -24,7 +24,17 @@ public enum SystemAccountTag
     /// <summary>Payroll cost of billable (job) time: part of cost of goods sold.</summary>
     DirectLabor = 6,
     /// <summary>Payroll cost of non-billable time (shop, travel, estimating).</summary>
-    WagesExpense = 7
+    WagesExpense = 7,
+    /// <summary>Employer Social Security and Medicare.</summary>
+    PayrollTaxExpense = 8,
+    /// <summary>Employer 401(k) matching contributions.</summary>
+    RetirementMatchExpense = 9,
+    /// <summary>Federal income tax withheld plus employee and employer Social Security and Medicare (Form 941 deposits).</summary>
+    FederalPayrollTaxesPayable = 10,
+    StatePayrollTaxesPayable = 11,
+    OtherPayrollTaxesPayable = 12,
+    /// <summary>Employee 401(k) deferrals and employer match owed to the plan.</summary>
+    RetirementPayable = 13
 }
 
 public class Account : TenantEntity
@@ -54,6 +64,10 @@ public static class DefaultChartOfAccounts
         new() { Code = "2000", Name = "Accounts Payable", Type = AccountType.Liability },
         new() { Code = "2200", Name = "Sales Tax Payable", Type = AccountType.Liability, SystemTag = SystemAccountTag.SalesTaxPayable },
         new() { Code = "2300", Name = "Customer Deposits", Type = AccountType.Liability, SystemTag = SystemAccountTag.CustomerDeposits },
+        new() { Code = "2310", Name = "Federal Payroll Taxes Payable", Type = AccountType.Liability, SystemTag = SystemAccountTag.FederalPayrollTaxesPayable },
+        new() { Code = "2320", Name = "State Withholding Payable", Type = AccountType.Liability, SystemTag = SystemAccountTag.StatePayrollTaxesPayable },
+        new() { Code = "2330", Name = "Other Payroll Taxes Payable", Type = AccountType.Liability, SystemTag = SystemAccountTag.OtherPayrollTaxesPayable },
+        new() { Code = "2340", Name = "401(k) Contributions Payable", Type = AccountType.Liability, SystemTag = SystemAccountTag.RetirementPayable },
         new() { Code = "3000", Name = "Owner's Equity", Type = AccountType.Equity },
         new() { Code = "3900", Name = "Retained Earnings", Type = AccountType.Equity },
         new() { Code = "4000", Name = "Sales Revenue", Type = AccountType.Revenue, SystemTag = SystemAccountTag.SalesRevenue },
@@ -61,5 +75,7 @@ public static class DefaultChartOfAccounts
         new() { Code = "5100", Name = "Direct Labor", Type = AccountType.Expense, SystemTag = SystemAccountTag.DirectLabor },
         new() { Code = "6000", Name = "Operating Expenses", Type = AccountType.Expense },
         new() { Code = "6100", Name = "Wages Expense", Type = AccountType.Expense, SystemTag = SystemAccountTag.WagesExpense },
+        new() { Code = "6150", Name = "Payroll Tax Expense", Type = AccountType.Expense, SystemTag = SystemAccountTag.PayrollTaxExpense },
+        new() { Code = "6160", Name = "401(k) Match Expense", Type = AccountType.Expense, SystemTag = SystemAccountTag.RetirementMatchExpense },
     ];
 }

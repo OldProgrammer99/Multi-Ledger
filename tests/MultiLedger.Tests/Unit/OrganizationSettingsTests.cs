@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MultiLedger.Domain.Common;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Domain.Tenancy;
 using MultiLedger.Infrastructure;
 using MultiLedger.Infrastructure.Contracts;
@@ -107,9 +108,39 @@ public sealed class SchemaUpgradeTests : IDisposable
         db.Users.Add(new User { TenantId = tenant.Id, Email = "owner@existing.test", DisplayName = "Owner", PasswordHash = "x" });
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tenants\" DROP COLUMN \"CheckPaperColor\"");
-        foreach (var drop in new[] { "DROP TABLE \"Timecards\"", "DROP TABLE \"PayrollRuns\"", "DROP TABLE \"Employees\"" })
+        foreach (var drop in new[] { "DROP TABLE \"W2Forms\"", "DROP TABLE \"PayrollRunLines\"", "DROP TABLE \"OtherPayrollTaxes\"",
+                     "DROP TABLE \"Timecards\"", "DROP TABLE \"PayrollRuns\"", "DROP TABLE \"Employees\"" })
             await db.Database.ExecuteSqlRawAsync(drop);
+        foreach (var column in SchemaUpgrades.Columns.Where(c => c.Table == "Tenants" && c.Column != "CheckPaperColor"))
+            await db.Database.ExecuteSqlRawAsync(DropColumn(column));
         return tenant.Id;
+    }
+
+    private static string DropColumn(SchemaUpgrades.AddColumn c) => "ALTER TABLE \"" + c.Table + "\" DROP COLUMN \"" + c.Column + "\"";
+
+    /// <summary>
+    /// The live database as of the payroll release: payroll tables exist without the withholding columns, and the
+    /// withholding tables don't exist. One employee with a paid timecard.
+    /// </summary>
+    private async Task<(Guid TenantId, Guid EmployeeId)> CreatePayrollReleaseDatabaseAsync()
+    {
+        await using var sp = Services();
+        await sp.InitializeDatabaseAsync();
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tenant = new Tenant { Name = "Live Org", Slug = "live" };
+        db.Tenants.Add(tenant);
+        await db.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().SetTenant(tenant.Id);
+        var employee = new Employee();
+        employee.Set("Pat Foreman", null, "Foreman", 40, 65, new DateOnly(2024, 1, 1), true);
+        db.Employees.Add(employee);
+        await db.SaveChangesAsync();
+        foreach (var drop in new[] { "DROP TABLE \"W2Forms\"", "DROP TABLE \"PayrollRunLines\"", "DROP TABLE \"OtherPayrollTaxes\"" })
+            await db.Database.ExecuteSqlRawAsync(drop);
+        foreach (var column in SchemaUpgrades.Columns.Where(c => c.Column != "CheckPaperColor"))
+            await db.Database.ExecuteSqlRawAsync(DropColumn(column));
+        return (tenant.Id, employee.Id);
     }
 
     [Fact]
@@ -163,6 +194,24 @@ public sealed class SchemaUpgradeTests : IDisposable
     }
 
     [Fact]
+    public async Task Startup_upgrades_the_payroll_release_database_and_keeps_employees()
+    {
+        var (tenantId, employeeId) = await CreatePayrollReleaseDatabaseAsync();
+
+        await using var sp = Services();
+        await sp.InitializeDatabaseAsync();
+
+        using var scope = sp.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().SetTenant(tenantId);
+        var employees = await scope.ServiceProvider.GetRequiredService<EmployeeService>().ListAsync();
+        var pat = Assert.Single(employees);
+        Assert.Equal((employeeId, "Pat Foreman"), (pat.Id, pat.Name));
+        Assert.Equal((W4Version.Form2020OrLater, FederalFilingStatus.Single, DeferralType.None), (pat.Tax.W4Version, pat.Tax.FederalFilingStatus, pat.Tax.RetirementDeferralType));
+        var settings = await scope.ServiceProvider.GetRequiredService<PayrollSettingsService>().GetAsync();
+        Assert.Equal((26, StateTaxMethod.Oregon, 1), (settings.PayPeriodsPerYear, settings.StateTaxMethod, settings.MatchGroups));
+    }
+
+    [Fact]
     public async Task Upgrades_are_idempotent_and_skip_new_databases()
     {
         await CreatePreviousReleaseDatabaseAsync();
@@ -170,7 +219,9 @@ public sealed class SchemaUpgradeTests : IDisposable
         using var scope = sp.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        Assert.Equal(["Tenants.CheckPaperColor", "Employees", "PayrollRuns", "Timecards"], await SchemaUpgrades.ApplyAsync(db));
+        var added = await SchemaUpgrades.ApplyAsync(db);
+        Assert.Equal(["Employees", "PayrollRuns", "Timecards", "OtherPayrollTaxes", "PayrollRunLines", "W2Forms"], added.Take(6));
+        Assert.Equal(SchemaUpgrades.Columns.Where(c => c.Table == "Tenants").Select(c => $"{c.Table}.{c.Column}"), added.Skip(6));
         Assert.Empty(await SchemaUpgrades.ApplyAsync(db));
     }
 }

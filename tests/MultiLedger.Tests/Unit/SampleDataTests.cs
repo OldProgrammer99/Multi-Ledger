@@ -166,6 +166,46 @@ public sealed class SampleDataTests(SampleDataFixture fixture) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Replace_regenerates_sample_data_and_keeps_hand_entered_records()
+    {
+        using var other = await _db.CreateTenantAsync($"rep-{Guid.NewGuid():N}"[..20]);
+        var mine = await other.Clients.CreateAsync(new MultiLedger.Infrastructure.Contracts.UpsertClientRequest("My Real Client", "owner@realclient.test", null, null));
+        var slug = await other.Db.Tenants.Where(t => t.Id == other.TenantId).Select(t => t.Slug).SingleAsync();
+        var first = await new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions(slug, Months: 3, Seed: 1));
+
+        var second = await new SampleDataGenerator(_db.DbOptions, _db.Clock).GenerateAsync(new SampleDataOptions(slug, Months: 3, Seed: 2, Replace: true));
+
+        using var after = _db.Session(other.TenantId);
+        Assert.Equal(second.Estimates, await after.Db.Estimates.CountAsync());
+        Assert.Equal(second.PayrollRuns, await after.Db.PayrollRuns.CountAsync());
+        Assert.Equal(6, await after.Db.Employees.CountAsync());
+        Assert.Equal(4, await after.Db.Vendors.CountAsync());
+        Assert.Equal(37, await after.Db.Clients.CountAsync()); // 36 sample + the hand-entered one
+        Assert.Equal("My Real Client", (await after.Clients.GetAsync(mine.Id)).Name);
+        Assert.True((await after.Ledger.GetTrialBalanceAsync(null)).IsBalanced);
+        Assert.NotEqual(first.Revenue, second.Revenue);
+    }
+
+    [Fact]
+    public async Task Payroll_withholds_taxes_and_401k_and_issues_w2s()
+    {
+        var lines = await _t.Db.PayrollRunLines.ToListAsync();
+        Assert.All(lines, l => Assert.Equal(l.GrossPay, l.NetPay + l.EmployeeDeductions));
+        Assert.True(lines.Sum(l => l.FederalWithholding) > 0);
+        Assert.True(lines.Sum(l => l.StateWithholding) > 0);
+        Assert.True(lines.Sum(l => l.Retirement) > 0);
+        Assert.True(lines.Sum(l => l.EmployerMatch) > 0);
+        Assert.Equal(3, (await _t.Db.Employees.Select(e => e.W4Version).ToListAsync()).Count(v => v == MultiLedger.Domain.Payroll.W4Version.Form2020OrLater) - 1);
+        // W-2s are generated each January for the previous year.
+        var w2s = await _t.Db.W2Forms.ToListAsync();
+        Assert.Equal(_summary.W2Forms, w2s.Count);
+        Assert.All(w2s, w => Assert.Equal(_db.Today.Year - 1, w.TaxYear));
+        // Withheld taxes are remitted monthly, so only recent payroll is still owed.
+        var owed = await _t.Db.JournalLines.Where(l => l.Account!.Code == "2310").Select(l => new { l.Debit, l.Credit }).ToListAsync();
+        Assert.True(owed.Sum(l => l.Credit - l.Debit) < lines.Sum(l => l.FederalWithholding + l.SocialSecurityTax * 2 + l.MedicareTax * 2) / 4);
+    }
+
+    [Fact]
     public async Task Is_repeatable_for_the_same_seed()
     {
         using var other = await _db.CreateTenantAsync($"demo-{Guid.NewGuid():N}"[..20]);

@@ -303,7 +303,7 @@ public static class ReportPdfRenderer
 
     private static string Count(int n, string noun) => n == 1 ? $"1 {noun}" : $"{n} {noun}s";
 
-    private static void EnsureFonts()
+    internal static void EnsureFonts()
     {
         if (GlobalFontSettings.FontResolver is EmbeddedFontResolver) return;
         lock (FontLock)

@@ -69,6 +69,43 @@ public sealed class PayrollController(PayrollService payroll) : ControllerBase
     public async Task<ActionResult<HoursSummaryDto>> Hours([FromQuery] DateOnly from, [FromQuery] DateOnly to, CancellationToken ct) =>
         Ok(await payroll.HoursSummaryAsync(from, to, ct));
 
+    [HttpGet("settings")]
+    public async Task<ActionResult<PayrollSettingsDto>> Settings([FromServices] PayrollSettingsService settings, CancellationToken ct) => Ok(await settings.GetAsync(ct));
+
+    [HttpPut("settings"), Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<PayrollSettingsDto>> UpdateSettings(UpdatePayrollSettingsRequest req, [FromServices] PayrollSettingsService settings, CancellationToken ct) =>
+        Ok(await settings.UpdateAsync(req, ct));
+
+    [HttpPost("other-taxes"), Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<OtherTaxDto>> CreateTax(UpsertOtherTaxRequest req, [FromServices] PayrollSettingsService settings, CancellationToken ct) =>
+        Ok(await settings.CreateTaxAsync(req, ct));
+
+    [HttpPut("other-taxes/{id:guid}"), Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<OtherTaxDto>> UpdateTax(Guid id, UpsertOtherTaxRequest req, [FromServices] PayrollSettingsService settings, CancellationToken ct) =>
+        Ok(await settings.UpdateTaxAsync(id, req, ct));
+
+    [HttpPost("other-taxes/oregon"), Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<IReadOnlyList<OtherTaxDto>>> AddOregonTaxes([FromServices] PayrollSettingsService settings, CancellationToken ct) =>
+        Ok(await settings.AddOregonTaxesAsync(ct));
+
+    [HttpGet("w2")]
+    public async Task<ActionResult<IReadOnlyList<int>>> W2Years([FromServices] W2Service w2, CancellationToken ct) => Ok(await w2.YearsAsync(ct));
+
+    [HttpGet("w2/{year:int}")]
+    public async Task<ActionResult<W2BatchDto>> W2s(int year, [FromServices] W2Service w2, CancellationToken ct) => Ok(await w2.ListAsync(year, ct));
+
+    [HttpPost("w2/{year:int}"), Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<W2BatchDto>> GenerateW2s(int year, [FromServices] W2Service w2, CancellationToken ct) => Ok(await w2.GenerateAsync(year, ct));
+
+    /// <summary>All W-2s for the year in one PDF, or one employee's with ?id=.</summary>
+    [HttpGet("w2/{year:int}/pdf")]
+    public async Task<IActionResult> W2Pdf(int year, [FromQuery] Guid? id, [FromServices] W2Service w2, CancellationToken ct)
+    {
+        var file = await w2.PdfAsync(year, id, ct);
+        Response.Headers.CacheControl = "no-store";
+        return File(file.Content, file.ContentType, file.FileName);
+    }
+
     [HttpGet("job-costs")]
     public async Task<ActionResult<IReadOnlyList<JobCostDto>>> JobCosts([FromQuery] DateOnly from, [FromQuery] DateOnly to, CancellationToken ct) =>
         Ok(await payroll.JobCostsAsync(from, to, ct));

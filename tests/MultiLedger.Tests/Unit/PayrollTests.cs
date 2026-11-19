@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MultiLedger.Domain.Common;
 using MultiLedger.Domain.Ledger;
+using MultiLedger.Domain.Payroll;
 using MultiLedger.Infrastructure.Contracts;
 using MultiLedger.Tests.TestSupport;
 
@@ -84,9 +85,19 @@ public sealed class PayrollTests : IAsyncLifetime, IDisposable
         Assert.Equal(2, run.Lines.Count);
         var entry = await _t.Db.JournalEntries.AsNoTracking().Include(j => j.Lines).ThenInclude(l => l.Account).SingleAsync(j => j.Id == run.JournalEntryId);
         Assert.Equal((JournalStatus.Posted, JournalSource.Payroll, Mon.AddDays(18)), (entry.Status, entry.Source, entry.Date));
-        Assert.Equal(452m, entry.Lines.Single(l => l.Account!.SystemTag == SystemAccountTag.DirectLabor).Debit);
-        Assert.Equal(44m, entry.Lines.Single(l => l.Account!.SystemTag == SystemAccountTag.WagesExpense).Debit);
-        Assert.Equal(496m, entry.Lines.Single(l => l.Account!.SystemTag == SystemAccountTag.Cash).Credit);
+        decimal Line(SystemAccountTag tag, bool debit) => entry.Lines.Where(l => l.Account!.SystemTag == tag).Sum(l => debit ? l.Debit : l.Credit);
+        Assert.Equal(452m, Line(SystemAccountTag.DirectLabor, true));
+        Assert.Equal(44m, Line(SystemAccountTag.WagesExpense, true));
+        // Withholding comes out of gross pay; employer Social Security and Medicare are an extra expense.
+        Assert.Equal(run.NetPay, Line(SystemAccountTag.Cash, false));
+        Assert.Equal(run.GrossPay, run.NetPay + run.EmployeeTaxes + run.Retirement);
+        Assert.Equal(37.94m, run.EmployerTaxes); // 6.2% + 1.45% per employee: 19.84 + 4.64 (Pat) + 10.91 + 2.55 (Sam)
+        Assert.Equal(run.EmployerTaxes, Line(SystemAccountTag.PayrollTaxExpense, true));
+        var lines = run.Lines;
+        Assert.Equal(lines.Sum(l => l.FederalWithholding + l.SocialSecurityTax + l.MedicareTax) + run.EmployerTaxes, Line(SystemAccountTag.FederalPayrollTaxesPayable, false));
+        Assert.Equal(lines.Sum(l => l.StateWithholding), Line(SystemAccountTag.StatePayrollTaxesPayable, false));
+        Assert.True(run.WithholdingApplied);
+        Assert.Equal(entry.Lines.Sum(l => l.Debit), entry.Lines.Sum(l => l.Credit));
 
         var cards = await _t.Timecards.ListAsync(Mon, Mon.AddDays(20), null, null, _db.Today);
         Assert.Equal(3, cards.Count(c => c.PayrollRunId == run.Id));
@@ -159,4 +170,103 @@ public sealed class PayrollTests : IAsyncLifetime, IDisposable
         await Assert.ThrowsAsync<NotFoundException>(() => other.Timecards.CreateAsync(new UpsertTimecardRequest(pat.Id, Mon, 4, false, null, null)));
         await Assert.ThrowsAsync<NotFoundException>(() => other.Employees.UpdateAsync(pat.Id, new UpsertEmployeeRequest("X", null, "X", 1, 1, Mon)));
     }
+
+    // ------------------------------------------------------------------ withholding, 401(k), W-2
+
+    private async Task Setup(decimal matchPercent, int groups, params decimal[] caps) =>
+        await _t.PayrollSettings.UpdateAsync(new UpdatePayrollSettingsRequest(26, StateTaxMethod.Oregon, 0, "12-3456789", "100 Main St, Portland, OR 97201", "OR-123",
+            matchPercent, groups, caps));
+
+    private Task<EmployeeDto> SetTax(EmployeeDto e, EmployeeTaxProfile tax) =>
+        _t.Employees.UpdateAsync(e.Id, new UpsertEmployeeRequest(e.Name, e.Email, e.Title, e.HourlyRate, e.BillRate, e.HireDate, e.IsActive, tax));
+
+    private static EmployeeTaxProfile Tax(DeferralType type = DeferralType.None, decimal value = 0, DateOnly? birth = null, string? ssn = "1234") =>
+        new(birth, ssn, "1 Elm St, Portland, OR 97202", W4Version.Form2020OrLater, FederalFilingStatus.Single, false, 0, 0, 0, 0, 0,
+            StateFilingStatus.Single, 1, 0, type, value);
+
+    [Fact]
+    public async Task Employer_match_follows_each_pay_groups_cap()
+    {
+        await Setup(matchPercent: 100, groups: 2, 6, 3); // lower-paid half: up to 6% of pay; higher-paid half: 3%
+        var low = await SetTax(await Hire("Low Pay", pay: 20m), Tax(DeferralType.Percent, 10));
+        var high = await SetTax(await Hire("High Pay", pay: 50m), Tax(DeferralType.Percent, 10));
+        Assert.Equal((1, 6m), (low.MatchGroup, low.MatchCapPercent));
+        Assert.Equal((2, 3m), (high.MatchGroup, high.MatchCapPercent));
+        await Log(low, Mon, 8, billable: false);   // 160.00
+        await Log(high, Mon, 8, billable: false);  // 400.00
+
+        var run = await _t.Payroll.RunAsync(new PayrollPeriodRequest(Mon, Mon.AddDays(13), Mon.AddDays(18)));
+
+        var l = run.Lines.Single(x => x.EmployeeId == low.Id);
+        var h = run.Lines.Single(x => x.EmployeeId == high.Id);
+        Assert.Equal((16.00m, 9.60m), (l.Retirement, l.EmployerMatch));   // 10% deferred; match capped at 6% of 160
+        Assert.Equal((40.00m, 12.00m), (h.Retirement, h.EmployerMatch));  // match capped at 3% of 400
+        var entry = await _t.Db.JournalEntries.AsNoTracking().Include(j => j.Lines).ThenInclude(x => x.Account).SingleAsync(j => j.Id == run.JournalEntryId);
+        Assert.Equal(21.60m, entry.Lines.Single(x => x.Account!.SystemTag == SystemAccountTag.RetirementMatchExpense).Debit);
+        Assert.Equal(77.60m, entry.Lines.Single(x => x.Account!.SystemTag == SystemAccountTag.RetirementPayable).Credit);
+    }
+
+    [Fact]
+    public async Task Warns_when_an_election_or_the_match_design_goes_too_high()
+    {
+        await Setup(matchPercent: 100, groups: 2, 3, 6); // higher earners get the bigger cap
+        var e = await SetTax(await Hire(pay: 60m), Tax(DeferralType.Percent, 25)); // 25% × 124,800 = 31,200 > 24,500
+        Assert.Contains(e.Warnings, w => w.Contains("more than the 2026 limit of $24,500.00"));
+
+        var settings = await _t.PayrollSettings.GetAsync();
+        Assert.Contains(settings.Warnings, w => w.Contains("nondiscrimination"));
+        Assert.Contains(settings.Warnings, w => w.Contains("more than the 2026 limit"));
+    }
+
+    [Fact]
+    public async Task Other_taxes_are_withheld_and_owed()
+    {
+        await _t.PayrollSettings.AddOregonTaxesAsync();
+        var pat = await Hire(pay: 25m);
+        await Log(pat, Mon, 8, billable: false); // 200.00
+
+        var run = await _t.Payroll.RunAsync(new PayrollPeriodRequest(Mon, Mon.AddDays(13), Mon.AddDays(18)));
+
+        Assert.Equal(1.40m, run.Lines[0].OtherTaxes); // 0.1% + 0.6% of 200
+        var entry = await _t.Db.JournalEntries.AsNoTracking().Include(j => j.Lines).ThenInclude(x => x.Account).SingleAsync(j => j.Id == run.JournalEntryId);
+        Assert.Equal(1.40m, entry.Lines.Single(x => x.Account!.SystemTag == SystemAccountTag.OtherPayrollTaxesPayable).Credit);
+    }
+
+    [Fact]
+    public async Task Generates_and_stores_w2s_from_the_years_paychecks()
+    {
+        await Setup(matchPercent: 50, groups: 1, 6);
+        await _t.PayrollSettings.AddOregonTaxesAsync();
+        var pat = await SetTax(await Hire(pay: 40m), Tax(DeferralType.Percent, 5));
+        var job = await Job();
+        for (var week = 0; week < 4; week++) await Log(pat, D2025(1, 6).AddDays(7 * week), 8, job.Id);
+        var r1 = await _t.Payroll.RunAsync(new PayrollPeriodRequest(D2025(1, 6), D2025(1, 19), D2025(1, 24)));
+        var r2 = await _t.Payroll.RunAsync(new PayrollPeriodRequest(D2025(1, 20), D2025(2, 2), D2025(2, 7)));
+        var lines = r1.Lines.Concat(r2.Lines).ToList();
+
+        var batch = await _t.W2s.GenerateAsync(2025);
+
+        var w2 = Assert.Single(batch.Forms);
+        Assert.Equal(1_280m - 64m, w2.Wages);                       // box 1: gross less 401(k)
+        Assert.Equal(lines.Sum(l => l.FederalWithholding), w2.FederalWithholding);
+        Assert.Equal((1_280m, 1_280m), (w2.SocialSecurityWages, w2.MedicareWages));
+        Assert.Equal(lines.Sum(l => l.SocialSecurityTax), w2.SocialSecurityTax);
+        Assert.Equal((64m, true), (w2.Retirement401k, w2.RetirementPlan));
+        Assert.Equal("OR PFMLI 7.68; OR STT 1.28", w2.OtherTaxes is { } o ? string.Join("; ", o.Split("; ").Order()) : null);
+        Assert.Equal(("OR", 1_216m, lines.Sum(l => l.StateWithholding)), (w2.StateCode, w2.StateWages, w2.StateWithholding));
+        Assert.Equal("1234", w2.SsnLast4);
+        Assert.Empty(batch.Warnings);
+
+        // Stored, regenerating replaces, and PDFs render.
+        Assert.Single((await _t.W2s.ListAsync(2025)).Forms);
+        var regenerated = Assert.Single((await _t.W2s.GenerateAsync(2025)).Forms); // replaces the stored forms
+        Assert.Single(await _t.Db.W2Forms.Where(w => w.TaxYear == 2025).ToListAsync());
+        Assert.StartsWith("%PDF", System.Text.Encoding.ASCII.GetString((await _t.W2s.PdfAsync(2025, regenerated.Id)).Content[..4]));
+        Assert.StartsWith("%PDF", System.Text.Encoding.ASCII.GetString((await _t.W2s.PdfAsync(2025, null)).Content[..4]));
+        Assert.Equal([2025], await _t.W2s.YearsAsync());
+        await Assert.ThrowsAsync<DomainException>(() => _t.W2s.GenerateAsync(2024)); // nobody paid
+        await Assert.ThrowsAsync<DomainException>(() => _t.W2s.GenerateAsync(2027)); // future
+    }
+
+    private static DateOnly D2025(int m, int d) => new(2025, m, d);
 }

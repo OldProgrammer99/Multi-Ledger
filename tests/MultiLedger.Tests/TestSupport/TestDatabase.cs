@@ -94,9 +94,11 @@ public sealed class TenantSession : IDisposable
         Ledger = new LedgerService(db, database.Clock);
         Exports = new ExportService(db, Ledger, context, database.Clock);
         Reports = new FinancialReportService(db, context, database.Clock);
-        Employees = new EmployeeService(db);
+        Employees = new EmployeeService(db, context, database.Clock);
         Timecards = new TimecardService(db);
-        Payroll = new PayrollService(db, Journal);
+        Payroll = new PayrollService(db, Journal, context);
+        PayrollSettings = new PayrollSettingsService(db, context, database.Clock);
+        W2s = new W2Service(db, context, database.Clock);
         Users = new UserService(db, context, database.Hasher);
         Vendors = new VendorService(db);
         PurchaseOrders = new PurchaseOrderService(db);
@@ -136,6 +138,8 @@ public sealed class TenantSession : IDisposable
     public EmployeeService Employees { get; }
     public TimecardService Timecards { get; }
     public PayrollService Payroll { get; }
+    public PayrollSettingsService PayrollSettings { get; }
+    public W2Service W2s { get; }
     public UserService Users { get; }
 
     public Task<ClientDto> AddClientAsync(string name = "Acme Corp") =>
